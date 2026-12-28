@@ -112,7 +112,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         // goes unanswered instead of stopping until the next reconnect.
         rearmBatteryStateRequestTimer();
     };
-    private boolean batteryLevelReceived = false;
+    private volatile boolean batteryLevelReceived = false;
     private final Runnable batteryInitialRetryRunnable = () -> {
         if (!batteryLevelReceived) {
             LOG.info("No battery level yet, retrying battery state request");
@@ -403,7 +403,9 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
     private void handleBattery(final XiaomiSystem.Battery battery) {
         LOG.debug("Got battery: {}", battery.getLevel());
-        onBatteryLevelReceived();
+        if (battery.hasLevel()) {
+            onBatteryLevelReceived();
+        }
 
         final GBDeviceEventBatteryInfo batteryInfo = new GBDeviceEventBatteryInfo();
         batteryInfo.batteryIndex = 0;

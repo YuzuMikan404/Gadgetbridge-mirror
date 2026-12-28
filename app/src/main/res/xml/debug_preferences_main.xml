@@ -137,6 +137,13 @@
             android:title="@string/healthconnect_settings" />
 
         <Preference
+            android:fragment="nodomain.freeyourgadget.gadgetbridge.activities.debug.XiaomiDebugFragment"
+            android:icon="@drawable/ic_devices_wearables"
+            android:key="pref_debug_xiaomi"
+            android:persistent="false"
+            android:title="Xiaomi connection diagnostics" />
+
+        <Preference
             android:fragment="nodomain.freeyourgadget.gadgetbridge.activities.debug.OtherDebugFragment"
             android:icon="@drawable/ic_developer_mode"
             android:key="pref_debug_other"

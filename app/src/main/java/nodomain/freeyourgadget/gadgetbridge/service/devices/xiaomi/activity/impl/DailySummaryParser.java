@@ -33,6 +33,7 @@ import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
 import nodomain.freeyourgadget.gadgetbridge.entities.GenericTrainingLoadAcuteSample;
 import nodomain.freeyourgadget.gadgetbridge.entities.XiaomiDailySummarySample;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileId;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityParser;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
@@ -107,6 +108,12 @@ public class DailySummaryParser extends XiaomiActivityParser {
         if (sample == null) {
             return false;
         }
+        // Presence only, never the value: whether the standing bitmap
+        // (slot 12) is reported by this model at all. There is no
+        // consumer of the stored standing value yet; a display is only
+        // added once presence is confirmed on the device.
+        XiaomiConnectionDiagnostics.note(
+                "standingData present=" + (sample.getStanding() != null));
 
         LOG.debug("Persisting 1 daily summary sample");
 

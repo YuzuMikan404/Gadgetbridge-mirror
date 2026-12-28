@@ -10,6 +10,44 @@
         android:summary="@string/debug_xiaomi_share_summary"
         android:title="@string/debug_xiaomi_share_title" />
 
+    <ListPreference
+        android:key="pref_debug_xiaomi_condition"
+        android:persistent="false"
+        android:entries="@array/debug_xiaomi_condition_entries"
+        android:entryValues="@array/debug_xiaomi_condition_values"
+        android:summary="@string/debug_xiaomi_condition_summary"
+        android:title="@string/debug_xiaomi_condition_title" />
+
+    <SwitchPreferenceCompat
+        android:key="pref_debug_xiaomi_replies_test"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_replies_test_summary"
+        android:title="@string/debug_xiaomi_replies_test_title" />
+
+    <EditTextPreference
+        android:key="pref_debug_xiaomi_manual_bp"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_manual_bp_summary"
+        android:title="@string/debug_xiaomi_manual_bp_title" />
+
+    <EditTextPreference
+        android:key="pref_debug_xiaomi_manual_cycle"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_manual_cycle_summary"
+        android:title="@string/debug_xiaomi_manual_cycle_title" />
+
+    <EditTextPreference
+        android:key="pref_debug_xiaomi_manual_travel"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_manual_travel_summary"
+        android:title="@string/debug_xiaomi_manual_travel_title" />
+
+    <EditTextPreference
+        android:key="pref_debug_xiaomi_manual_workout"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_manual_workout_summary"
+        android:title="@string/debug_xiaomi_manual_workout_title" />
+
     <Preference
         android:key="pref_debug_xiaomi_report"
         android:persistent="false"

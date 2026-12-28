@@ -21,6 +21,7 @@ import android.content.Context;
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.devices.xiaomi.XiaomiCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 import nodomain.freeyourgadget.gadgetbridge.util.preferences.DevicePrefs;
@@ -36,7 +37,7 @@ public abstract class AbstractXiaomiService {
 
     }
 
-    public abstract void handleCommand(final XiaomiProto.Command cmd);
+    public abstract XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd);
 
     public void initialize() {
 

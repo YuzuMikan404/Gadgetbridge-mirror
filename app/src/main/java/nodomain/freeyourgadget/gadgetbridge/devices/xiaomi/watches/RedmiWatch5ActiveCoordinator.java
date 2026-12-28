@@ -62,6 +62,16 @@ public class RedmiWatch5ActiveCoordinator extends XiaomiCoordinator {
     public int getContactsSlotCount(final GBDevice device) { return 10; }
 
     @Override
+    public int getWorldClocksSlotCount() {
+        // The world-clocks request (17:10) was answered on this model
+        // (recorded 2026-12-28, firmware 2.2.111). The response carries
+        // only the configured clocks, not a slot count, so the count is
+        // the same 20 as the other Redmi Watch models; it is not read
+        // from the payload and remains to be confirmed on the watch.
+        return 20;
+    }
+
+    @Override
     public DeviceKind getDeviceKind(@NonNull GBDevice device) {
         return DeviceKind.WATCH;
     }

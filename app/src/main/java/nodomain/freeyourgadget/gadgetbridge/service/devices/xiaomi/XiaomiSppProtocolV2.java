@@ -64,6 +64,10 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
     private final Runnable timeoutRunnable = this::onResendTimeout;
     private boolean timeoutPending = false;
     private int timeoutsWithoutAck = 0;
+    /// Window announced by the watch in its session config, -1 until received.
+    private volatile int deviceTxWin = -1;
+    /// Send timeout announced by the watch in its session config, -1 until received.
+    private volatile int deviceSendTimeout = -1;
 
     public XiaomiSppProtocolV2(final XiaomiSppSupport support) {
         this.support = support;
@@ -125,6 +129,8 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
             timeoutsWithoutAck = 0;
         }
         sendWindow.clear();
+        deviceTxWin = -1;
+        deviceSendTimeout = -1;
     }
 
     @Override
@@ -177,11 +183,19 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                     decodedPacket.getSequenceNumber());
         } else if (decodedPacket != null) {
             switch (decodedPacket.getPacketType()) {
-                case PACKET_TYPE_SESSION_CONFIG:
-                    // TODO handle device's session config
-                    LOG.info("Received session config, opcode={}", ((XiaomiSppPacketV2.SessionConfigPacket)decodedPacket).getOpCode());
+                case PACKET_TYPE_SESSION_CONFIG: {
+                    final XiaomiSppPacketV2.SessionConfigPacket sessionConfig =
+                            (XiaomiSppPacketV2.SessionConfigPacket) decodedPacket;
+                    deviceTxWin = sessionConfig.getTxWin();
+                    deviceSendTimeout = sessionConfig.getSendTimeout();
+                    LOG.info("Received session config, opcode={}, maxPacketSize={}, txWin={}, sendTimeout={}",
+                            sessionConfig.getOpCode(),
+                            sessionConfig.getMaxPacketSize(),
+                            sessionConfig.getTxWin(),
+                            sessionConfig.getSendTimeout());
                     support.getAuthService().startEncryptedHandshake();
                     break;
+                }
                 case PACKET_TYPE_DATA:
                     XiaomiSppPacketV2.DataPacket dataPacket = (XiaomiSppPacketV2.DataPacket) decodedPacket;
                     try {
@@ -314,6 +328,20 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                 .getPacketPayloadBytes(support.getAuthService());
 
         return new FunctionAction(socket -> {
+            // Stay within the window the watch announced in its session config. Some watches
+            // announce a small window (e.g. 3) and drop application commands sent beyond it,
+            // which is what the unpaced initialization burst ran into. The wait is bounded by
+            // the announced send timeout and then fails open, so a missing ack cannot stall
+            // the write queue for good; the resend timeout still covers the unacked frames.
+            final int txWin = deviceTxWin;
+            if (txWin > 0) {
+                final int limit = Math.min(txWin, XiaomiSppV2SendWindow.MAX_TRACKED_FRAMES);
+                final long waitMillis = deviceSendTimeout > 0 ? deviceSendTimeout : RESEND_TIMEOUT_MILLIS;
+                if (!sendWindow.awaitSpace(limit, waitMillis)) {
+                    LOG.warn("tx window {} still full after {} ms ({} unacked), sending anyway",
+                            limit, waitMillis, sendWindow.unackedCount());
+                }
+            }
             final int sequenceNumber = sendWindow.nextSequenceNumber();
             final byte[] frame = XiaomiSppPacketV2.encodeFrame(PACKET_TYPE_DATA, sequenceNumber, packetPayload);
             sendWindow.onSent(sequenceNumber, frame);

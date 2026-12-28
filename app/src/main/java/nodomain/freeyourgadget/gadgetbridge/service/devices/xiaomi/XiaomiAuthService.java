@@ -154,12 +154,12 @@ public class XiaomiAuthService extends AbstractXiaomiService {
                 // looking at any status. Log the status fields (presence and value, since an
                 // unset proto2 field reads as 0) so a restricted session can be told apart
                 // from an accepted one. No key material or identifiers are logged.
-                LOG.info("Auth response: subtype={}, status={}/{}, authStatus={}/{}, authStep4={}, unknown1={}, deviceCapability={}/{}, deviceCapability2={}/{}",
+                LOG.info("Auth response: subtype={}, status={}/{}, authStatus={}/{}, authStep4={}, unknown1={}/{}, deviceCapability={}/{}, deviceCapability2={}/{}",
                         cmd.getSubtype(),
                         cmd.hasStatus(), cmd.getStatus(),
                         cmd.hasAuth() && cmd.getAuth().hasStatus(), cmd.getAuth().getStatus(),
                         cmd.hasAuth() && cmd.getAuth().hasAuthStep4(),
-                        cmd.getAuth().getAuthStep4().getUnknown1(),
+                        cmd.getAuth().getAuthStep4().hasUnknown1(), cmd.getAuth().getAuthStep4().getUnknown1(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability(), cmd.getAuth().getAuthStep4().getDeviceCapability(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability2(), cmd.getAuth().getAuthStep4().getDeviceCapability2());
                 if (cmd.getSubtype() == CMD_AUTH || cmd.getAuth().getStatus() == 1) {

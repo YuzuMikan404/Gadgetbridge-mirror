@@ -35,6 +35,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.ContactInfo;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.ContactList;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.Phonebook;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 
@@ -53,7 +54,7 @@ public class XiaomiPhonebookService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(XiaomiProto.Command cmd) {
         if (cmd.getType() != COMMAND_TYPE) {
             throw new IllegalArgumentException("Not a phonebook command");
         }
@@ -68,14 +69,15 @@ public class XiaomiPhonebookService extends AbstractXiaomiService {
             case CMD_GET_CONTACT:
                 if (payload == null || TextUtils.isEmpty(payload.getRequestedPhoneNumber())) {
                     LOG.error("Receive request for contact info without payload or requested phone number");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 handleContactRequest(payload.getRequestedPhoneNumber());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unhandled Phonebook command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     public void handleContactRequest(String phoneNumber) {

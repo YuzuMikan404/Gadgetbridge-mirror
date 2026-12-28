@@ -108,6 +108,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
     public static final int CMD_CONFIG_GOAL_NOTIFICATION_GET = 21;
     private static final int CMD_CONFIG_GOAL_NOTIFICATION_SET = 22;
     static final int CMD_WORKOUT_WATCH_STATUS = 26;
+    static final int CMD_WORKOUT_WATCH_STATUS_V2 = 29;
     static final int CMD_WORKOUT_WATCH_OPEN = 30;
     public static final int CMD_CONFIG_VITALITY_SCORE_GET = 35;
     private static final int CMD_CONFIG_VITALITY_SCORE_SET = 36;
@@ -205,7 +206,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 handleActivityFetchResponse(cmd.getSubtype(), cmd.getHealth().getActivityRequestFileIds().toByteArray());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_SPO2_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasSpo2())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasSpo2())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleSpo2Config(cmd.getHealth().getSpo2());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_SPO2_SET:
@@ -215,39 +216,39 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 LOG.debug("Got heart rate set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_HEART_RATE_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasHeartRate())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasHeartRate())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleHeartRateConfig(cmd.getHealth().getHeartRate());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STANDING_REMINDER_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasStandingReminder())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasStandingReminder())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleStandingReminderConfig(cmd.getHealth().getStandingReminder());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STANDING_REMINDER_SET:
                 LOG.debug("Got standing reminder set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasStress())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasStress())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleStressConfig(cmd.getHealth().getStress());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_SET:
                 LOG.debug("Got stress set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalNotification())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalNotification())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleGoalNotificationConfig(cmd.getHealth().getGoalNotification());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_SET:
                 LOG.debug("Got goal notification set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalsConfig())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalsConfig())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleGoalsConfig(cmd.getHealth().getGoalsConfig());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_SET:
                 LOG.debug("Got goals config set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_GET:
-                if (!(cmd.hasHealth() && cmd.getHealth().hasVitalityScore())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasHealth() && cmd.getHealth().hasVitalityScore())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleVitalityScore(cmd.getHealth().getVitalityScore());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_SET:
@@ -255,6 +256,17 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_WATCH_STATUS:
                 handleWorkoutStatus(cmd.getHealth().getWorkoutStatusWatch());
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
+            case CMD_WORKOUT_WATCH_STATUS_V2:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasWorkoutStatusWatchV2())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
+                // Record only: status/sport codes and field presence,
+                // no workout processing and nothing sent back.
+                final var statusV2 = cmd.getHealth().getWorkoutStatusWatchV2();
+                XiaomiConnectionDiagnostics.note("workoutStatusWatchV2 status="
+                        + (statusV2.hasStatus() ? statusV2.getStatus() : -1)
+                        + " sportPresent=" + statusV2.hasSport()
+                        + " sportType=" + (statusV2.hasSport() && statusV2.getSport().hasType()
+                                ? statusV2.getSport().getType() : -1));
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_WATCH_OPEN:
                 handleWorkoutOpen(cmd.getHealth().getWorkoutOpenWatch());
@@ -609,6 +621,10 @@ public class XiaomiHealthService extends AbstractXiaomiService {
         }
 
         eventUpdatePreferences.withPreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_USE_FOR_SLEEP_DETECTION, heartRate.getAdvancedMonitoring().getEnabled());
+        // 0 = unsupported, 1 = on, 2 = off: gate like the neighbouring toggles
+        eventUpdatePreferences.withPreference(XiaomiPreferences.FEAT_BREATHING_SCORE,
+                XiaomiRobustnessPolicy.breathingScoreSupported(
+                        heartRate.hasBreathingScore(), heartRate.getBreathingScore()));
         eventUpdatePreferences.withPreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_SLEEP_BREATHING_QUALITY_MONITORING, heartRate.getBreathingScore() == 1);
 
         // 0 = the watch does not have the toggle, 1 = on, 2 = off
@@ -665,7 +681,6 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 .setInterval(intervalMin)
                 .setAdvancedMonitoring(AdvancedMonitoring.newBuilder()
                         .setEnabled(sleepDetection))
-                .setBreathingScore(sleepBreathingQuality ? 1 : 2)
                 .setAlarmHighEnabled(alertHigh > 0)
                 .setAlarmHighThreshold(alertHigh)
                 .setHeartRateAlarmLow(HeartRateAlarmLow.newBuilder()
@@ -673,6 +688,9 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                         .setAlarmLowThreshold(alertLow))
                 .setUnknown7(1);
 
+        if (prefs.getBoolean(XiaomiPreferences.FEAT_BREATHING_SCORE, false)) {
+            heartRate.setBreathingScore(sleepBreathingQuality ? 1 : 2);
+        }
         if (prefs.getBoolean(XiaomiPreferences.FEAT_IRREGULAR_RHYTHM_ALERT, false)) {
             heartRate.setIrregularRhythmAlert(irregularRhythmAlert ? 1 : 2);
         }

@@ -177,6 +177,11 @@ public final class XiaomiConnectionDiagnostics {
         public int forgottenUnacked;
         public int preAuthDropped;
         public int badPayloadDropped;
+        public int emptyResponseDropped;
+        public int missingRequiredDropped;
+        public int noSubtypeDropped;
+        public String badPayloadItems = "";
+        public String watchedUnknown = "";
         public int badStatusDropped;
         public int heldPreAuthSends;
         public int notificationsSent;
@@ -228,10 +233,14 @@ public final class XiaomiConnectionDiagnostics {
                     + "," + authMs + "," + authCompleted + "," + failed
                     + "," + heldExpired + "," + windowDropped + "," + requestEvents
                     + "," + standingChecked + "," + standingSeen + "," + dataPacketsSent
+                    + "," + emptyResponseDropped + "," + missingRequiredDropped
+                    + "," + noSubtypeDropped
                     + "|" + sanitize(condition) + "|" + sanitize(events)
                     + "|" + sanitize(timings) + "|" + sanitize(unhandled)
                     + "|" + sanitize(windowDroppedItems)
-                    + "|" + sanitize(featKeys);
+                    + "|" + sanitize(featKeys)
+                    + "|" + sanitize(badPayloadItems)
+                    + "|" + sanitize(watchedUnknown);
         }
 
         static Session deserialize(final String line) {
@@ -301,6 +310,9 @@ public final class XiaomiConnectionDiagnostics {
                     if (v.length > 26) s.standingChecked = (int) v[26];
                     if (v.length > 27) s.standingSeen = (int) v[27];
                     if (v.length > 28) s.dataPacketsSent = (int) v[28];
+                    if (v.length > 29) s.emptyResponseDropped = (int) v[29];
+                    if (v.length > 30) s.missingRequiredDropped = (int) v[30];
+                    if (v.length > 31) s.noSubtypeDropped = (int) v[31];
                 }
                 if (p.length > 16) s.condition = p[16];
                 if (p.length > 17) s.events = p[17];
@@ -308,6 +320,8 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 19) s.unhandled = p[19];
                 if (p.length > 20) s.windowDroppedItems = p[20];
                 if (p.length > 21) s.featKeys = p[21];
+                if (p.length > 22) s.badPayloadItems = p[22];
+                if (p.length > 23) s.watchedUnknown = p[23];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -950,12 +964,19 @@ public final class XiaomiConnectionDiagnostics {
     public static synchronized void note(final String note) {
         final Session current = targetLocked();
         final String clean = sanitize(note);
-        if (clean.isEmpty() || current.notes.contains(clean)) {
+        if (clean.isEmpty()) {
             return;
         }
+        // Exact-entry de-duplication: a substring check would drop a
+        // note that merely extends an earlier one.
+        for (final String entry : current.notes.split("; ")) {
+            if (entry.equals(clean)) {
+                return;
+            }
+        }
         current.notes = current.notes.isEmpty() ? clean : current.notes + "; " + clean;
-        if (current.notes.length() > 300) {
-            current.notes = current.notes.substring(0, 300);
+        if (current.notes.length() > 1200) {
+            current.notes = current.notes.substring(0, 1200);
         }
         persistLocked();
     }
@@ -1080,8 +1101,23 @@ public final class XiaomiConnectionDiagnostics {
                 current.preAuthDropped++;
                 break;
             case DROPPED_BAD_PAYLOAD:
+                current.badPayloadDropped++;
+                current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, subtype);
+                break;
+            case DROPPED_EMPTY_RESPONSE:
+                current.badPayloadDropped++;
+                current.emptyResponseDropped++;
+                current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, subtype);
+                break;
+            case DROPPED_MISSING_REQUIRED:
+                current.badPayloadDropped++;
+                current.missingRequiredDropped++;
+                current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, subtype);
+                break;
             case DROPPED_NO_SUBTYPE:
                 current.badPayloadDropped++;
+                current.noSubtypeDropped++;
+                current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, -1);
                 break;
             case DROPPED_BAD_STATUS:
                 current.badStatusDropped++;
@@ -1105,6 +1141,40 @@ public final class XiaomiConnectionDiagnostics {
             target.unhandled = target.unhandled.isEmpty() ? key
                     : target.unhandled + "," + key;
         }
+    }
+
+    /** "2:1x2,8:8x1" counted type:subtype list, bounded. */
+    static String appendCountedKey(final String items, final int type, final int subtype) {
+        final String key = type + ":" + subtype;
+        final String[] entries = items.isEmpty() ? new String[0] : items.split(",");
+        for (int i = 0; i < entries.length; i++) {
+            if (entries[i].startsWith(key + "x")) {
+                int count = 1;
+                try {
+                    count = Integer.parseInt(entries[i].substring(key.length() + 1));
+                } catch (final NumberFormatException e) {
+                    count = 1;
+                }
+                entries[i] = key + "x" + (count + 1);
+                return String.join(",", entries);
+            }
+        }
+        if (items.length() >= 300) {
+            return items;
+        }
+        return items.isEmpty() ? key + "x1" : items + "," + key + "x1";
+    }
+
+    /** Watched unhandled subtypes (see XiaomiRobustnessPolicy):
+     * recorded with counts in their own list so the bounded generic
+     * unhandled list can never crowd them out. Record only. */
+    public static synchronized void onWatchedUnknown(final int type, final int subtype) {
+        if (!XiaomiRobustnessPolicy.isWatchedUnknown(type, subtype)) {
+            return;
+        }
+        final Session target = targetLocked();
+        target.watchedUnknown = appendCountedKey(target.watchedUnknown, type, subtype);
+        persistLocked();
     }
 
     public static synchronized void onParseFailure() {
@@ -1422,6 +1492,21 @@ public final class XiaomiConnectionDiagnostics {
         if (!latest.unhandled.isEmpty()) {
             sb.append("  unhandled commands: ").append(latest.unhandled).append('\n');
         }
+        sb.append("  bad payload breakdown: emptyResponse=").append(latest.emptyResponseDropped)
+                .append(", missingRequired=").append(latest.missingRequiredDropped)
+                .append(", noSubtype=").append(latest.noSubtypeDropped).append('\n');
+        if (!latest.badPayloadItems.isEmpty()) {
+            sb.append("  bad payload items (type:subtype x count): ")
+                    .append(latest.badPayloadItems).append('\n');
+        }
+        if (!latest.watchedUnknown.isEmpty()) {
+            sb.append("  watched unhandled subtypes received (record only): ")
+                    .append(latest.watchedUnknown).append('\n');
+        }
+        sb.append("  standing data: daily summaries checked=").append(latest.standingChecked)
+                .append(", present=").append(latest.standingSeen > 0 ? "yes" : "not yet")
+                .append(" (value not recorded; standing hours are shown on this")
+                .append(" screen only when present, not in the shared report)").append('\n');
         if (!latest.timings.isEmpty()) {
             sb.append("  capability response times (type:subtype+ms): ")
                     .append(latest.timings).append('\n');

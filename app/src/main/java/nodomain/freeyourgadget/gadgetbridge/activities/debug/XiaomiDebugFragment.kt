@@ -18,10 +18,14 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
         onClick(PREF_SHARE) {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Xiaomi connection diagnostics (masked)")
+                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.debug_xiaomi_share_subject))
+                // The report body is intentionally fixed English (masked
+                // diagnostic report); subject and chooser are resources.
                 putExtra(Intent.EXTRA_TEXT, XiaomiConnectionDiagnostics.report())
             }
-            startActivity(Intent.createChooser(intent, "Share diagnostics"))
+            startActivity(
+                Intent.createChooser(intent, getString(R.string.debug_xiaomi_share_title))
+            )
         }
 
         onClick(PREF_CLEAR) {
@@ -36,8 +40,13 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
     }
 
     private fun refresh() {
+        // The realtime observation contains a health value, so it is
+        // shown on this screen only and never included in the shared
+        // (masked) report.
+        val observation = XiaomiConnectionDiagnostics.realtimeObservation()
         findPreference<Preference>(PREF_REPORT)?.summary =
-            XiaomiConnectionDiagnostics.report()
+            XiaomiConnectionDiagnostics.report() +
+                if (observation.isEmpty()) "" else "\n" + observation
     }
 
     companion object {

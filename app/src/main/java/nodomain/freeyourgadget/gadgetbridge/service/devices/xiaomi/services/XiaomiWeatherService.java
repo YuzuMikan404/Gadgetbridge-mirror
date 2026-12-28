@@ -54,6 +54,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WeatherUnitValue;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WeatherWarnings;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
@@ -99,7 +100,7 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         if (cmd.hasStatus() && cmd.getStatus() != 0) {
             LOG.warn("Received Weather command {} with status code {}", cmd.getSubtype(), cmd.getStatus());
         }
@@ -110,7 +111,7 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
 
                     LOG.warn("Received unexpected response to daily forecast update");
 
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -125,12 +126,12 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_UPDATE_HOURLY_FORECAST: {
                 if (!cmd.hasStatus()) {
                     LOG.warn("Received unexpected response to hourly forecast update");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -145,20 +146,22 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_REQUEST_CONDITIONS_FOR_LOCATION: {
+                nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                        .XiaomiConnectionDiagnostics.event("watch spontaneous weather request");
                 onConditionRequestReceived(cmd);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_GET_LOCATIONS: {
                 onWeatherLocationsReceived(cmd);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_SET_LOCATIONS: {
                 if (!cmd.hasStatus()) {
                     LOG.warn("Received unexpected response after setting locations");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -173,12 +176,12 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_ADD_LOCATION: {
                 if (!cmd.hasStatus()) {
                     LOG.warn("Unexpected response to add location command");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -196,12 +199,12 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_REMOVE_LOCATIONS: {
                 if (!cmd.hasStatus()) {
                     LOG.warn("Unexpected response to remove locations command");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -216,12 +219,12 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
             case CMD_SET_WEATHER_PREFS: {
                 if (!cmd.hasStatus()) {
                     LOG.warn("Received unexpected response after setting weather preferences");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 switch (cmd.getStatus()) {
@@ -236,12 +239,14 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
                         break;
                 }
 
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             }
         }
 
         LOG.warn("Unhandled weather service command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
         LOG.debug("Unhandled command content: {}", cmd);
+        return XiaomiRobustnessPolicy.HandleResult.HANDLED;
     }
 
     @Override

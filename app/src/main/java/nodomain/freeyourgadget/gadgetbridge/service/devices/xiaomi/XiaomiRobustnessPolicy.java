@@ -680,7 +680,9 @@ public final class XiaomiRobustnessPolicy {
 
     /** breathingScore: 0 = unsupported, 1 = on, 2 = off (proto comment).
      * The toggle exists only when the field is present and non-zero,
-     * matching irregularRhythmAlert / sleepRespiratoryRate. */
+     * matching irregularRhythmAlert / sleepRespiratoryRate. Confirmed
+     * on device 2026-12-29: the breathing-score setting appeared in
+     * the real settings screen under this gate. */
     public static boolean breathingScoreSupported(final boolean present, final int value) {
         return present && value != 0;
     }

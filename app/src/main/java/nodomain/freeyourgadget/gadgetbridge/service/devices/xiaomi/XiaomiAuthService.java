@@ -72,6 +72,36 @@ public class XiaomiAuthService extends AbstractXiaomiService {
     public static final int CMD_AUTH = 27;
 
     private boolean encryptionInitialized = false;
+    private volatile boolean authenticated = false;
+
+    public boolean isAuthenticated() {
+        return authenticated;
+    }
+
+    /** Wipe session key material. Called on disconnect, dispose and
+     * before every (re-)authentication, so stale keys are never used
+     * to encrypt or decrypt a later session. */
+    public void clearKeys(final String trigger) {
+        authenticated = false;
+        encryptionInitialized = false;
+        java.util.Arrays.fill(secretKey, (byte) 0);
+        java.util.Arrays.fill(nonce, (byte) 0);
+        java.util.Arrays.fill(encryptionKey, (byte) 0);
+        java.util.Arrays.fill(decryptionKey, (byte) 0);
+        java.util.Arrays.fill(encryptionNonce, (byte) 0);
+        java.util.Arrays.fill(decryptionNonce, (byte) 0);
+        XiaomiConnectionDiagnostics.event("keys cleared trigger=" + trigger);
+    }
+
+    @Override
+    public void onDisconnect() {
+        clearKeys("disconnect");
+    }
+
+    @Override
+    public void dispose() {
+        clearKeys("dispose");
+    }
     private boolean checkDecryptionMac = true;
 
     private final byte[] secretKey = new byte[16];
@@ -90,7 +120,11 @@ public class XiaomiAuthService extends AbstractXiaomiService {
     }
 
     protected void startEncryptedHandshake() {
-        encryptionInitialized = false;
+        // Record the trigger before any suppression is considered: the
+        // re-authentication path may also be the rescue path that makes
+        // capability responses arrive, so it is never removed blindly.
+        XiaomiConnectionDiagnostics.event("reauth start encrypted-handshake");
+        clearKeys("reauth-start");
 
         System.arraycopy(getSecretKey(getSupport().getDevice()), 0, secretKey, 0, 16);
         new SecureRandom().nextBytes(nonce);
@@ -100,6 +134,8 @@ public class XiaomiAuthService extends AbstractXiaomiService {
     }
 
     protected void startClearTextHandshake() {
+        XiaomiConnectionDiagnostics.event("reauth start cleartext-handshake");
+        clearKeys("reauth-start");
         final var auth = Account.newBuilder()
                 .setUserId(getUserId(getSupport().getDevice()))
                 .build();
@@ -120,13 +156,17 @@ public class XiaomiAuthService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         if (cmd.getType() != COMMAND_TYPE) {
             throw new IllegalArgumentException("Not an auth command");
         }
 
         switch (cmd.getSubtype()) {
             case CMD_NONCE: {
+                if (!cmd.hasAuth() || !cmd.getAuth().hasDeviceVerify()) {
+                    LOG.warn("Auth nonce without deviceVerify payload, dropping");
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                }
                 LOG.debug("Got watch nonce");
 
                 // Watch nonce
@@ -141,7 +181,7 @@ public class XiaomiAuthService extends AbstractXiaomiService {
                         GBApplication.deviceService(device).disconnect();
                     }
 
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.FAILED;
                 }
 
                 getSupport().sendCommand("auth step 2", command);
@@ -162,12 +202,23 @@ public class XiaomiAuthService extends AbstractXiaomiService {
                         cmd.getAuth().getAuthStep4().hasUnknown1(), cmd.getAuth().getAuthStep4().getUnknown1(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability(), cmd.getAuth().getAuthStep4().getDeviceCapability(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability2(), cmd.getAuth().getAuthStep4().getDeviceCapability2());
+                // Absent proto2 fields are shown as "absent", not -1:
+                // on the observed watch a successful handshake carries
+                // no status fields at all.
                 XiaomiConnectionDiagnostics.onAuthStatus("subtype=" + cmd.getSubtype()
-                        + " status=" + (cmd.hasStatus() ? cmd.getStatus() : -1)
-                        + " authStatus=" + (cmd.hasAuth() && cmd.getAuth().hasStatus() ? cmd.getAuth().getStatus() : -1)
+                        + " status=" + XiaomiRobustnessPolicy.statusDisplay(cmd.hasStatus(), cmd.getStatus())
+                        + " authStatus=" + XiaomiRobustnessPolicy.statusDisplay(
+                                cmd.hasAuth() && cmd.getAuth().hasStatus(), cmd.getAuth().getStatus())
                         + " unknown1=" + (cmd.getAuth().getAuthStep4().hasUnknown1() ? String.valueOf(cmd.getAuth().getAuthStep4().getUnknown1()) : "absent"));
-                if (cmd.getSubtype() == CMD_AUTH || cmd.getAuth().getStatus() == 1) {
+                final boolean explicitFailure =
+                        XiaomiRobustnessPolicy.authStatusIsFailure(cmd.hasStatus(), cmd.getStatus())
+                        || XiaomiRobustnessPolicy.authStatusIsFailure(
+                                cmd.hasAuth() && cmd.getAuth().hasStatus(), cmd.getAuth().getStatus());
+                if (!explicitFailure
+                        && (cmd.getSubtype() == CMD_AUTH || cmd.getAuth().getStatus() == 1)) {
                     encryptionInitialized = cmd.getSubtype() == CMD_AUTH;
+                    authenticated = true;
+                    XiaomiConnectionDiagnostics.event("auth success subtype=" + cmd.getSubtype());
 
                     LOG.info("Authenticated, further communications are {}", encryptionInitialized ? "encrypted" : "in plaintext");
 
@@ -175,6 +226,8 @@ public class XiaomiAuthService extends AbstractXiaomiService {
 
                     getSupport().onAuthSuccess();
                 } else {
+                    authenticated = false;
+                    XiaomiConnectionDiagnostics.event("auth failure subtype=" + cmd.getSubtype());
                     LOG.warn("Authentication failed, subtype={}, status={}", cmd.getSubtype(), cmd.getStatus());
                     getSupport().reportPairingError(getSupport().getContext().getString(R.string.authentication_failed_check_key), true);
 
@@ -182,12 +235,18 @@ public class XiaomiAuthService extends AbstractXiaomiService {
                     if (device != null) {
                         GBApplication.deviceService(device).disconnect();
                     }
+                    // An authentication failure is not a handled
+                    // command; counting it as processed would make
+                    // the three-stage counters lie.
+                    return XiaomiRobustnessPolicy.HandleResult.FAILED;
                 }
                 break;
             }
             default:
                 LOG.warn("Unknown auth payload subtype {}", cmd.getSubtype());
+                return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
         }
+        return XiaomiRobustnessPolicy.HandleResult.HANDLED;
     }
 
     public byte[] encrypt(final byte[] arr, final int i) {
@@ -225,10 +284,6 @@ public class XiaomiAuthService extends AbstractXiaomiService {
         System.arraycopy(step2hmac, 32, decryptionNonce, 0, 4);
         System.arraycopy(step2hmac, 36, encryptionNonce, 0, 4);
 
-        LOG.debug("decryptionKey: {}", GB.hexdump(decryptionKey));
-        LOG.debug("encryptionKey: {}", GB.hexdump(encryptionKey));
-        LOG.debug("decryptionNonce: {}", GB.hexdump(decryptionNonce));
-        LOG.debug("encryptionNonce: {}", GB.hexdump(encryptionNonce));
 
         final byte[] decryptionConfirmation = hmacSHA256(decryptionKey, ArrayUtils.addAll(deviceVerify.getNonce().toByteArray(), nonce));
         if (!Arrays.equals(decryptionConfirmation, deviceVerify.getHmac().toByteArray())) {

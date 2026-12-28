@@ -78,6 +78,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorkoutOpenReply;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorkoutOpenWatch;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorkoutStatusWatch;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileFetcher;
@@ -1121,6 +1122,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
         }
 
         previousSteps = -1;
+        realtimePacketCount = 0;
         sendRealtimeStats(streaming);
     }
 
@@ -1134,8 +1136,27 @@ public class XiaomiHealthService extends AbstractXiaomiService {
         );
     }
 
+    private int realtimePacketCount;
+
     private void handleRealtimeStats(final RealTimeStats realTimeStats) {
         LOG.debug("Got realtime stats");
+        realtimePacketCount++;
+        // Observation for the reported heart-rate discrepancy: the raw
+        // fields next to the interpreted value, in memory only (never
+        // persisted or shared). The interpreted heart rate is field 4
+        // as-is; there is no scaling or accumulation in this path, and a
+        // one-shot measurement takes the first packet above 10, so the
+        // packet count shows how early the accepted reading arrived.
+        XiaomiConnectionDiagnostics.onRealtimeObservation(
+                "Realtime stats (in memory only, not shared): packet #"
+                        + realtimePacketCount
+                        + " steps=" + realTimeStats.getSteps()
+                        + " calories=" + realTimeStats.getCalories()
+                        + " unknown3=" + realTimeStats.getUnknown3()
+                        + " heartRate(field4)=" + realTimeStats.getHeartRate()
+                        + " unknown5=" + realTimeStats.getUnknown5()
+                        + " standingHours=" + realTimeStats.getStandingHours()
+                        + " interpreted heart rate=" + realTimeStats.getHeartRate());
 
         final boolean noConsumers;
         final boolean oneShot;

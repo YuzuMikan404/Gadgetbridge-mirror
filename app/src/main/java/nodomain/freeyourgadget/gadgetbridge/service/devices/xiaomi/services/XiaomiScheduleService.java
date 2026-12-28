@@ -149,9 +149,15 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
 
     @Override
     public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
+        // ackId of a created/edited alarm or reminder: record the id
+        // only (also on the unhandled edit/delete subtypes).
+        if (cmd.hasSchedule() && cmd.getSchedule().hasAckId()) {
+            XiaomiConnectionDiagnostics.event("schedule ack subtype=" + cmd.getSubtype()
+                    + " ackId=" + cmd.getSchedule().getAckId());
+        }
         switch (cmd.getSubtype()) {
             case CMD_ALARMS_GET:
-                if (!(cmd.hasSchedule() && cmd.getSchedule().hasAlarms())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSchedule() && cmd.getSchedule().hasAlarms())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleAlarms(cmd.getSchedule().getAlarms());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_ALARMS_CREATE:
@@ -168,15 +174,15 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                 LOG.debug("Got sleep mode set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORLD_CLOCKS_GET:
-                if (!(cmd.hasSchedule() && cmd.getSchedule().hasWorldClocks())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSchedule() && cmd.getSchedule().hasWorldClocks())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleWorldClocks(cmd.getSchedule().getWorldClocks());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SLEEP_MODE_GET:
-                if (!(cmd.hasSchedule() && cmd.getSchedule().hasSleepMode())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSchedule() && cmd.getSchedule().hasSleepMode())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleSleepModeConfig(cmd.getSchedule().getSleepMode());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_REMINDERS_GET:
-                if (!(cmd.hasSchedule() && cmd.getSchedule().hasReminders())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSchedule() && cmd.getSchedule().hasReminders())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleReminders(cmd.getSchedule().getReminders());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_REMINDERS_CREATE:
@@ -236,6 +242,21 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
         getSupport().evaluateGBDeviceEvent(eventUpdatePreferences);
 
         watchReminders.clear();
+        int repeatFlagsPresent = 0;
+        int repeatFlagsNonZero = 0;
+        for (final var reminder : reminders.getReminderList()) {
+            if (reminder.hasReminderDetails() && reminder.getReminderDetails().hasRepeatFlags()) {
+                repeatFlagsPresent++;
+                // 64 is the proto-documented unset value, not day flags
+                if (reminder.getReminderDetails().getRepeatFlags() != 0
+                        && reminder.getReminderDetails().getRepeatFlags() != 64) {
+                    repeatFlagsNonZero++;
+                }
+            }
+        }
+        // Presence/counts only; titles and dates are never recorded.
+        XiaomiConnectionDiagnostics.note("reminderRepeatFlags present=" + repeatFlagsPresent
+                + " dayFlags=" + repeatFlagsNonZero + " of " + reminders.getReminderCount());
         for (final var reminder : reminders.getReminderList()) {
             final var gbReminder = new nodomain.freeyourgadget.gadgetbridge.entities.Reminder();
             gbReminder.setReminderId(REMINDER_DB_PREFIX + reminder.getId());

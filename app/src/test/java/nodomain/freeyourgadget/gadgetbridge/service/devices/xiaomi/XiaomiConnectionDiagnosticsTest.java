@@ -862,4 +862,80 @@ public class XiaomiConnectionDiagnosticsTest {
         Assert.assertEquals("no-upload", XiaomiRobustnessPolicy.md5Verdict(
                 null, new byte[]{1}));
     }
+
+    @Test
+    public void notesKeepNewestAndDedupeExactEntries() {
+        Assert.assertEquals("a=1", XiaomiConnectionDiagnostics.appendNote("", "a=1"));
+        // Exact duplicate is dropped; an entry merely extending an
+        // earlier one is not.
+        Assert.assertEquals("a=1", XiaomiConnectionDiagnostics.appendNote("a=1", "a=1"));
+        Assert.assertEquals("a=1; a=12",
+                XiaomiConnectionDiagnostics.appendNote("a=1", "a=12"));
+        // When full, oldest whole entries go and the newest stays.
+        String notes = "";
+        for (int i = 0; i < 200; i++) {
+            notes = XiaomiConnectionDiagnostics.appendNote(notes, "entry" + i + "=value");
+        }
+        Assert.assertTrue(notes.length() <= XiaomiConnectionDiagnostics.NOTES_MAX_LENGTH);
+        Assert.assertTrue(notes.contains("entry199=value"));
+        Assert.assertFalse(notes.contains("entry0=value"));
+        // A single oversized entry is bounded, keeping its tail.
+        final StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 2000; i++) big.append('x');
+        big.append("TAIL");
+        final String bounded = XiaomiConnectionDiagnostics.appendNote("", big.toString());
+        Assert.assertEquals(XiaomiConnectionDiagnostics.NOTES_MAX_LENGTH, bounded.length());
+        Assert.assertTrue(bounded.endsWith("TAIL"));
+    }
+
+    @Test
+    public void countedKeyOverflowIsRecordedNotSilent() {
+        String items = "";
+        for (int i = 0; i < 200; i++) {
+            items = XiaomiConnectionDiagnostics.appendCountedKey(items, 12, i);
+        }
+        Assert.assertTrue(items.contains("+overflowx"));
+        // Existing keys still count up after the list is full.
+        final String bumped = XiaomiConnectionDiagnostics.appendCountedKey(items, 12, 0);
+        Assert.assertTrue(bumped.startsWith("12:0x2,"));
+    }
+
+    @Test
+    public void receivedWorldClockCodesResolveOrStayByCode() {
+        Assert.assertEquals("Australia/Sydney",
+                XiaomiScheduleService.timeZoneForWorldClockCode("C151"));
+        Assert.assertEquals("Europe/Lisbon",
+                XiaomiScheduleService.timeZoneForWorldClockCode("C173"));
+        // Unmapped codes are never assigned a guessed city: they are
+        // stored by code so they show on screen and abort any send.
+        Assert.assertNull(XiaomiScheduleService.timeZoneForWorldClockCode("C999"));
+        Assert.assertEquals("C999",
+                XiaomiScheduleService.storedTimeZoneIdForWorldClockCode("C999"));
+        Assert.assertEquals("Australia/Sydney",
+                XiaomiScheduleService.storedTimeZoneIdForWorldClockCode("C151"));
+        Assert.assertNull(XiaomiScheduleService.mapWorldClockCodes(
+                Arrays.asList("Australia/Sydney", "C999")));
+    }
+
+    @Test
+    public void badPayloadAccountingSumsToTotal() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.DROPPED_EMPTY_RESPONSE, 2, 78);
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.DROPPED_EMPTY_RESPONSE, 2, 78);
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED, 8, 29);
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.DROPPED_NO_SUBTYPE, 17, -1);
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        final XiaomiConnectionDiagnostics.Session s =
+                XiaomiConnectionDiagnostics.sessions().get(0);
+        Assert.assertEquals(4, s.badPayloadDropped);
+        Assert.assertEquals(s.badPayloadDropped, s.emptyResponseDropped
+                + s.missingRequiredDropped + s.noSubtypeDropped);
+        Assert.assertTrue(s.badPayloadItems.contains("2:78x2"));
+        XiaomiConnectionDiagnostics.onDisconnected();
+    }
 }

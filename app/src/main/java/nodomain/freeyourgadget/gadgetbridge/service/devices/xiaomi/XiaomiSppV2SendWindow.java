@@ -80,7 +80,39 @@ final class XiaomiSppV2SendWindow {
             frame = unacked.removeFirst();
             released++;
         } while (frame.sequenceNumber != sequenceNumber);
+        notifyAll();
         return released;
+    }
+
+    synchronized int unackedCount() {
+        return unacked.size();
+    }
+
+    /**
+     * Waits until fewer than {@code limit} frames are unacked, so the next frame stays within
+     * the window the watch announced in its session config.
+     *
+     * @return true if there is space, false if the wait timed out or was interrupted
+     */
+    synchronized boolean awaitSpace(final int limit, final long timeoutMillis) {
+        if (limit <= 0) {
+            return true;
+        }
+
+        final long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMillis);
+        while (unacked.size() >= limit) {
+            final long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                return false;
+            }
+            try {
+                wait(remaining);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -109,5 +141,6 @@ final class XiaomiSppV2SendWindow {
     synchronized void clear() {
         unacked.clear();
         nextSequenceNumber = 0;
+        notifyAll();
     }
 }

@@ -47,6 +47,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.NotificationId;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.NotificationReply;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.ReplyMsg;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.LimitedQueue;
@@ -409,6 +410,11 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
 
     public void handleCannedMessages(final ReplyMsg cannedMessages) {
         LOG.info("Got {} canned messages", cannedMessages.getReplyCount());
+        // Counts only; the message texts are not recorded. The canned
+        // replies settings screen appears only when maxReplies > 0.
+        XiaomiConnectionDiagnostics.note("cannedMessages count=" + cannedMessages.getReplyCount()
+                + " min=" + cannedMessages.getMinReplies()
+                + " max=" + cannedMessages.getMaxReplies());
 
         final int minReplies = cannedMessages.getMinReplies();
         final int maxReplies = cannedMessages.getMaxReplies();

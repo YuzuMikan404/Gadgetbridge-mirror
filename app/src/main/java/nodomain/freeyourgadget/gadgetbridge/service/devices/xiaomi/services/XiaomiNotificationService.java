@@ -49,6 +49,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.ReplyMsg;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.LimitedQueue;
 import nodomain.freeyourgadget.gadgetbridge.util.NotificationUtils;
@@ -88,6 +89,13 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     private final LimitedQueue<Integer, String> mNotificationKey = new LimitedQueue<>(128);
 
     private String iconPackageName;
+    // Reply safety state: the experiment is blocked in every
+    // call phase (incoming, outgoing, answered), and a canned
+    // SMS reply may only be sent while an incoming call is
+    // ringing and the returned destination matches its number.
+    private volatile XiaomiRobustnessPolicy.CallPhase callPhase =
+            XiaomiRobustnessPolicy.CallPhase.NONE;
+    private volatile String incomingCallNumber;
 
     public XiaomiNotificationService(final XiaomiSupport support) {
         super(support);
@@ -102,7 +110,7 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         final GBDeviceEventCallControl deviceEvtCallControl = new GBDeviceEventCallControl();
         final GBDeviceEventNotificationControl deviceEvtNotificationControl = new GBDeviceEventNotificationControl();
 
@@ -115,18 +123,19 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
                     deviceEvtNotificationControl.event = GBDeviceEventNotificationControl.Event.DISMISS;
                     getSupport().evaluateGBDeviceEvent(deviceEvtNotificationControl);
                 }
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_REJECT:
                 LOG.debug("Reject call");
                 deviceEvtCallControl.event = GBDeviceEventCallControl.Event.REJECT;
                 getSupport().evaluateGBDeviceEvent(deviceEvtCallControl);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_IGNORE:
                 LOG.debug("Ignore call");
                 deviceEvtCallControl.event = GBDeviceEventCallControl.Event.IGNORE;
                 getSupport().evaluateGBDeviceEvent(deviceEvtCallControl);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SCREEN_ON_ON_NOTIFICATIONS_GET:
+                if (!(cmd.hasNotification() && cmd.getNotification().hasScreenOnOnNotifications())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 final boolean screenOnOnNotifications = cmd.getNotification().getScreenOnOnNotifications();
                 LOG.debug("Got screen on on notifications: {}", screenOnOnNotifications);
                 final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences(
@@ -137,28 +146,30 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
                         true
                 );
                 getSupport().evaluateGBDeviceEvent(eventUpdatePreferences);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_OPEN_ON_PHONE:
                 LOG.debug("Open on phone {}", cmd.getNotification().getOpenOnPhone().getId());
                 deviceEvtNotificationControl.handle = cmd.getNotification().getOpenOnPhone().getId();
                 deviceEvtNotificationControl.event = GBDeviceEventNotificationControl.Event.OPEN;
                 getSupport().evaluateGBDeviceEvent(deviceEvtNotificationControl);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CANNED_MESSAGES_GET:
+                if (!(cmd.hasNotification() && cmd.getNotification().hasCannedMessages())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleCannedMessages(cmd.getNotification().getCannedMessages());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_REPLY_SEND:
                 handleCannedSmsReply(cmd.getNotification().getNotificationReply());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_NOTIFICATION_ICON_REQUEST:
                 handleNotificationIconRequest(cmd.getNotification().getNotificationIconRequest());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_NOTIFICATION_ICON_QUERY:
                 handleNotificationIconQuery(cmd.getNotification().getNotificationIconQuery());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unhandled notification command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     @Override
@@ -200,6 +211,22 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
         // The watch does not show a notification without a body, so title and body are always sent, empty or not
         notification3.setTitle(StringUtils.getFirstOf(notificationSpec.getSender(), notificationSpec.getTitle()));
         notification3.setBody(StringUtils.ensureNotNull(notificationSpec.getBody()));
+        // repliesAllowed experiment (debug screen, off by
+        // default, one connection only): only app notifications
+        // without a phone number, never during any call
+        // (incoming, outgoing or answered). A returned reply is
+        // recorded by length only and never acted on unless it
+        // is a canned SMS reply to the ringing incoming call
+        // (see handleCannedSmsReply), so this measures the
+        // watch behaviour without sending anything.
+        if (XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection(),
+                callPhase.blocksRepliesExperiment(),
+                notification3.getTitle(), notification3.getBody(),
+                notificationSpec.getSender())) {
+            notification3.setRepliesAllowed(true);
+            XiaomiConnectionDiagnostics.event("repliesAllowed test notification sent");
+        }
 
         if (notificationSpec.getSourceName() != null) {
             notification3.setAppName(notificationSpec.getSourceName());
@@ -271,11 +298,35 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
         );
     }
 
+    @Override
+    public void onDisconnect() {
+        callPhase = XiaomiRobustnessPolicy.CallPhase.NONE;
+        incomingCallNumber = null;
+    }
+
     public void onSetCallState(final CallSpec callSpec) {
         if (callSpec.getCommand() == CallSpec.CALL_OUTGOING) {
+            // An outgoing call also blocks the repliesAllowed
+            // experiment; it is not an incoming call, so no
+            // canned SMS reply may be sent for it either.
+            callPhase = XiaomiRobustnessPolicy.CallPhase.OUTGOING;
+            incomingCallNumber = null;
             return;
         }
-
+        if (callSpec.getCommand() == CallSpec.CALL_START
+                || callSpec.getCommand() == CallSpec.CALL_ACCEPT) {
+            // Answered: no longer ringing, so a canned SMS reply
+            // must not send or reject; the experiment stays
+            // blocked while the call is in progress.
+            callPhase = XiaomiRobustnessPolicy.CallPhase.ANSWERED;
+            incomingCallNumber = null;
+        } else if (callSpec.getCommand() == CallSpec.CALL_INCOMING) {
+            callPhase = XiaomiRobustnessPolicy.CallPhase.INCOMING_RINGING;
+            incomingCallNumber = callSpec.getNumber();
+        } else {
+            callPhase = XiaomiRobustnessPolicy.CallPhase.NONE;
+            incomingCallNumber = null;
+        }
         if (callSpec.getCommand() != CallSpec.CALL_INCOMING) {
             final var notification4 = NotificationDismiss.newBuilder()
                     .addNotificationId(NotificationId.newBuilder().setId(0).setPackage("phone"));
@@ -482,20 +533,34 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
 
     private void handleCannedSmsReply(final NotificationReply notificationReply) {
         final String phoneNumber = notificationReply.getNumber();
-        if (phoneNumber == null) {
-            LOG.warn("Missing phone number for sms reply");
+        final String message = notificationReply.getMessage();
+        if (!XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                callPhase, phoneNumber, incomingCallNumber)) {
+            // Not a canned SMS reply to the ringing incoming
+            // call: for example a reply to an app notification
+            // under the repliesAllowed experiment (whatever shape
+            // its destination has, phone-shaped included), a
+            // reply during an outgoing or answered call, or a
+            // destination that does not match the ringing call.
+            // Record that a reply came back, by length only, and
+            // never send an SMS, reject a call or act on it.
+            XiaomiConnectionDiagnostics.event("notification reply received"
+                    + " messageLength=" + (message == null ? 0 : message.length())
+                    + " not sent");
+            LOG.warn("Watch reply outside a matching incoming call; recorded, not sent");
             ackSmsReply(false);
             return;
         }
+        XiaomiConnectionDiagnostics.event("call reply received phone destination");
 
-        final String message = notificationReply.getMessage();
         if (message == null) {
             LOG.warn("Missing message for sms reply");
             ackSmsReply(false);
             return;
         }
 
-        LOG.debug("Sending SMS message '{}' to number '{}' and rejecting call", message, phoneNumber);
+        // Message text and number are not logged.
+        LOG.debug("Sending canned SMS reply and rejecting the incoming call");
 
         final GBDeviceEventNotificationControl devEvtNotificationControl = new GBDeviceEventNotificationControl();
         devEvtNotificationControl.handle = -1;

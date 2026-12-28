@@ -108,6 +108,16 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     private final Runnable batteryStateRequestRunnable = () -> {
         getSupport().sendCommand("get device status", COMMAND_TYPE, CMD_DEVICE_STATE_GET);
         getSupport().sendCommand("get battery state", COMMAND_TYPE, CMD_BATTERY);
+        // Rearm here as well as on response, so polling continues even if a request
+        // goes unanswered instead of stopping until the next reconnect.
+        rearmBatteryStateRequestTimer();
+    };
+    private boolean batteryLevelReceived = false;
+    private final Runnable batteryInitialRetryRunnable = () -> {
+        if (!batteryLevelReceived) {
+            LOG.info("No battery level yet, retrying battery state request");
+            getSupport().sendCommand("get battery state", COMMAND_TYPE, CMD_BATTERY);
+        }
     };
 
     private WearingState currentWearingState = WearingState.UNKNOWN;
@@ -128,6 +138,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         currentWearingState = WearingState.UNKNOWN;
         currentBatteryState = BatteryState.UNKNOWN;
         currentSleepDetectionState = SleepState.UNKNOWN;
+        batteryLevelReceived = false;
 
         // Request device info and configs
         getSupport().sendCommand("get device info", COMMAND_TYPE, CMD_DEVICE_INFO);
@@ -142,7 +153,18 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().sendCommand("get widget parts", COMMAND_TYPE, CMD_WIDGET_PARTS_GET);
         getSupport().sendCommand("get workout types", COMMAND_TYPE, CMD_WORKOUT_TYPES_GET);
 
+        // The initial battery request can be dropped with the rest of the initialization
+        // burst on some watches, leaving the level unknown until the next polling interval.
+        // Retry just the battery request shortly after connecting until a level arrives.
+        handler.postDelayed(batteryInitialRetryRunnable, 8_000L);
+        handler.postDelayed(batteryInitialRetryRunnable, 20_000L);
+
         rearmBatteryStateRequestTimer();
+    }
+
+    private void onBatteryLevelReceived() {
+        batteryLevelReceived = true;
+        handler.removeCallbacks(batteryInitialRetryRunnable);
     }
 
     @Override
@@ -381,6 +403,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
     private void handleBattery(final XiaomiSystem.Battery battery) {
         LOG.debug("Got battery: {}", battery.getLevel());
+        onBatteryLevelReceived();
 
         final GBDeviceEventBatteryInfo batteryInfo = new GBDeviceEventBatteryInfo();
         batteryInfo.batteryIndex = 0;
@@ -790,6 +813,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             if (!deviceState.hasBatteryLevel()) {
                 getSupport().sendCommand("request battery state", COMMAND_TYPE, CMD_BATTERY);
             } else {
+                onBatteryLevelReceived();
                 GBDeviceEventBatteryInfo event = new GBDeviceEventBatteryInfo();
                 event.batteryIndex = 0;
                 event.state = newBatteryState;
@@ -1030,5 +1054,6 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     @Override
     public void onDisconnect() {
         this.handler.removeCallbacks(this.batteryStateRequestRunnable);
+        this.handler.removeCallbacks(this.batteryInitialRetryRunnable);
     }
 }

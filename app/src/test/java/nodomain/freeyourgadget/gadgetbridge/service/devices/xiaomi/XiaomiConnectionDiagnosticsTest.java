@@ -258,4 +258,540 @@ public class XiaomiConnectionDiagnosticsTest {
         XiaomiConnectionDiagnostics.onRealtimeObservation(null);
         Assert.assertEquals("", XiaomiConnectionDiagnostics.realtimeObservation());
     }
+
+    @Test
+    public void countersAndConditionRoundTrip() {
+        final XiaomiConnectionDiagnostics.Session session = new XiaomiConnectionDiagnostics.Session();
+        session.startMs = 1767000000000L;
+        session.received = 40;
+        session.valid = 35;
+        session.processed = 33;
+        session.unknown = 2;
+        session.parseFailures = 1;
+        session.condition = "SINGLE_3S";
+        session.events = "+0ms auth success; +3000ms single probe sent";
+        session.timings = "2:2+3100";
+        session.unhandled = "8:99";
+        final XiaomiConnectionDiagnostics.Session restored =
+                XiaomiConnectionDiagnostics.Session.deserialize(session.serialize());
+        Assert.assertNotNull(restored);
+        Assert.assertEquals(40, restored.received);
+        Assert.assertEquals(35, restored.valid);
+        Assert.assertEquals(33, restored.processed);
+        Assert.assertEquals(2, restored.unknown);
+        Assert.assertEquals(1, restored.parseFailures);
+        Assert.assertEquals("SINGLE_3S", restored.condition);
+        Assert.assertTrue(restored.events.contains("single probe"));
+        Assert.assertEquals("8:99", restored.unhandled);
+    }
+
+    @Test
+    public void windowIsFailClosed() {
+        Assert.assertEquals(1, XiaomiRobustnessPolicy.effectiveWindowLimit(-1, true, 128));
+        Assert.assertEquals(1, XiaomiRobustnessPolicy.effectiveWindowLimit(0, true, 128));
+        Assert.assertEquals(3, XiaomiRobustnessPolicy.effectiveWindowLimit(3, true, 128));
+        Assert.assertEquals(128, XiaomiRobustnessPolicy.effectiveWindowLimit(999, true, 128));
+        Assert.assertEquals(-1, XiaomiRobustnessPolicy.effectiveWindowLimit(3, false, 128));
+    }
+
+    @Test
+    public void authGateAndAbsentStatus() {
+        Assert.assertTrue(XiaomiRobustnessPolicy.allowedPreAuth(1));
+        Assert.assertFalse(XiaomiRobustnessPolicy.allowedPreAuth(2));
+        Assert.assertFalse(XiaomiRobustnessPolicy.authStatusIsFailure(false, 0));
+        Assert.assertFalse(XiaomiRobustnessPolicy.authStatusIsFailure(true, 1));
+        Assert.assertTrue(XiaomiRobustnessPolicy.authStatusIsFailure(true, 7));
+        Assert.assertEquals("absent", XiaomiRobustnessPolicy.statusDisplay(false, -1));
+        Assert.assertTrue(XiaomiRobustnessPolicy.capabilityStatusIsFailure(true, 2));
+        Assert.assertFalse(XiaomiRobustnessPolicy.capabilityStatusIsFailure(false, 0));
+    }
+
+    @Test
+    public void receiveSeqDedupAndGap() {
+        final XiaomiRobustnessPolicy.ReceiveSeqTracker tracker =
+                new XiaomiRobustnessPolicy.ReceiveSeqTracker();
+        Assert.assertEquals(0, tracker.check(10));
+        Assert.assertEquals(0, tracker.check(11));
+        Assert.assertEquals(1, tracker.check(11));
+        // An old sequence resent go-back-N style is a duplicate too,
+        // not only an exact repeat of the previous frame.
+        Assert.assertEquals(1, tracker.check(10));
+        Assert.assertEquals(2, tracker.check(14));
+        Assert.assertEquals(1, tracker.check(12));
+        Assert.assertEquals(0, tracker.check(15));
+        Assert.assertEquals(3, tracker.duplicates());
+        Assert.assertEquals(1, tracker.gaps());
+        tracker.reset();
+        Assert.assertEquals(0, tracker.check(14));
+        // Wrap-around: 254, 255, 0 in order; 255 again is old.
+        tracker.reset();
+        Assert.assertEquals(0, tracker.check(254));
+        Assert.assertEquals(0, tracker.check(255));
+        Assert.assertEquals(0, tracker.check(0));
+        Assert.assertEquals(1, tracker.check(255));
+        Assert.assertEquals(0, tracker.check(1));
+    }
+
+    @Test
+    public void resendGateSuppressesDuplicates() {
+        final XiaomiRobustnessPolicy.ResendGate gate = new XiaomiRobustnessPolicy.ResendGate();
+        Assert.assertTrue(gate.tryBegin(5, 1000L, 1000L));
+        Assert.assertFalse(gate.tryBegin(5, 1100L, 1000L));
+        gate.finish(5);
+        // The minimum interval applies after finish() too: a nack
+        // burst right after a resend does not queue it again.
+        Assert.assertFalse(gate.tryBegin(5, 1200L, 1000L));
+        Assert.assertFalse(gate.tryBegin(6, 1500L, 1000L));
+        Assert.assertTrue(gate.tryBegin(5, 2000L, 1000L));
+    }
+
+    @Test
+    public void conditionsAreOneVariableFromBaseline() {
+        final XiaomiRobustnessPolicy.Condition base = XiaomiRobustnessPolicy.Condition.BASELINE;
+        Assert.assertEquals(base, XiaomiRobustnessPolicy.Condition.fromName("nonsense"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.Condition.NO_WINDOW.windowPacing);
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.NO_WINDOW.retries);
+        Assert.assertFalse(XiaomiRobustnessPolicy.Condition.NO_RETRY.retries);
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.NO_RETRY.windowPacing);
+        Assert.assertEquals(10_000L, XiaomiRobustnessPolicy.Condition.BURST_DELAY_10S.initDelayMs);
+        // SINGLE_* differs from BASELINE only in probe + delayed
+        // init; retries and window pacing match BASELINE.
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.SINGLE_1S.retries);
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.SINGLE_3S.retries);
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.SINGLE_5S.retries);
+        Assert.assertTrue(XiaomiRobustnessPolicy.Condition.SINGLE_1S.windowPacing);
+        Assert.assertEquals(1_000L, XiaomiRobustnessPolicy.Condition.SINGLE_1S.singleProbeMs);
+        Assert.assertEquals(3_000L, XiaomiRobustnessPolicy.Condition.SINGLE_3S.singleProbeMs);
+        Assert.assertEquals(5_000L, XiaomiRobustnessPolicy.Condition.SINGLE_5S.singleProbeMs);
+    }
+
+    @Test
+    public void findingsNeedEvidence() {
+        final XiaomiRobustnessPolicy.Evidence e = new XiaomiRobustnessPolicy.Evidence();
+        e.capabilityRequests = 23;
+        e.firstBurstResponses = 0;
+        e.batteryMs = 9000;
+        e.batteryAttempts = 2;
+        e.txWindowWarnings = 0;
+        e.received = 30;
+        e.authStatusAbsent = true;
+        final String joined = String.join("\n", XiaomiRobustnessPolicy.findings(e));
+        Assert.assertTrue(joined.contains("initial-burst-unanswered: CONFIRMED"));
+        Assert.assertTrue(joined.contains("single-resend-answered: CONFIRMED"));
+        Assert.assertTrue(joined.contains("tx-window-overflow-is-cause: REFUTED"));
+        Assert.assertTrue(joined.contains("receive-side-loss: REFUTED"));
+        Assert.assertTrue(joined.contains("auth-status-absent-not-failure: CONFIRMED"));
+        Assert.assertTrue(joined.contains("standing-data: UNDECIDED"));
+    }
+
+    @Test
+    public void delayedAndPacedBurstSuccessIsNotUnanswered() {
+        // First-burst window follows the condition: a burst that
+        // starts at +10 s answers inside its window, a probe answer
+        // before the delayed init does not count as first-burst.
+        Assert.assertTrue(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.BASELINE, 1_500L));
+        Assert.assertFalse(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.BASELINE, 2_500L));
+        Assert.assertTrue(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.BURST_DELAY_10S, 10_500L));
+        Assert.assertFalse(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.BURST_DELAY_10S, 500L));
+        Assert.assertTrue(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.PACED_1000MS, 8_000L));
+        Assert.assertTrue(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.PACED_250MS, 3_000L));
+        Assert.assertFalse(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.SINGLE_3S, 3_100L));
+        Assert.assertTrue(XiaomiRobustnessPolicy.isFirstBurst(
+                XiaomiRobustnessPolicy.Condition.SINGLE_3S, 10_500L));
+
+        // Even with a zero first-burst counter, a delayed/paced run
+        // where capabilities answered must not read as CONFIRMED
+        // unanswered, nor support the re-auth rescue reading.
+        for (final String condition : new String[]{"BURST_DELAY_10S", "PACED_1000MS"}) {
+            final XiaomiRobustnessPolicy.Evidence e = new XiaomiRobustnessPolicy.Evidence();
+            e.condition = condition;
+            e.capabilityRequests = 23;
+            e.capabilityResponses = 23;
+            e.firstBurstResponses = 0;
+            e.reauths = 0;
+            final String joined = String.join("\n", XiaomiRobustnessPolicy.findings(e));
+            Assert.assertTrue(condition, joined.contains("initial-burst-unanswered: REFUTED"));
+            Assert.assertFalse(condition, joined.contains("initial-burst-unanswered: CONFIRMED"));
+            Assert.assertFalse(condition, joined.contains("reauth-rescue-hypothesis: SUPPORTED"));
+            Assert.assertFalse(condition, joined.contains("tx-window-overflow-is-cause: REFUTED"));
+        }
+    }
+
+    private static void resetDiagnostics() {
+        XiaomiConnectionDiagnostics.resetForTest();
+        XiaomiConnectionDiagnostics.clear();
+        XiaomiConnectionDiagnostics.setCondition(
+                XiaomiRobustnessPolicy.Condition.BASELINE);
+    }
+
+    @Test
+    public void preAuthRecordingIsAdoptedOnAuthSuccess() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        // Pre-auth traffic: one dropped command, one held send, a
+        // re-auth trigger, then the auth command itself.
+        XiaomiConnectionDiagnostics.onReceived();
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.DROPPED_PRE_AUTH, 2, 1);
+        XiaomiConnectionDiagnostics.onHeldPreAuthSend();
+        XiaomiConnectionDiagnostics.event("reauth start encrypted-handshake");
+        XiaomiConnectionDiagnostics.onReceived();
+        XiaomiConnectionDiagnostics.onValid();
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.HANDLED, 1, 27);
+        XiaomiConnectionDiagnostics.onAuthStatus(
+                "subtype=27 status=absent authStatus=absent unknown1=absent");
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        final List<XiaomiConnectionDiagnostics.Session> sessions =
+                XiaomiConnectionDiagnostics.sessions();
+        Assert.assertEquals(1, sessions.size());
+        final XiaomiConnectionDiagnostics.Session s = sessions.get(0);
+        Assert.assertEquals(1, s.authCompleted);
+        Assert.assertTrue(s.authMs >= s.startMs);
+        Assert.assertEquals(2, s.received);
+        Assert.assertEquals(1, s.valid);
+        Assert.assertEquals(1, s.processed);
+        Assert.assertTrue(s.processed <= s.valid && s.valid <= s.received);
+        Assert.assertEquals(1, s.preAuthDropped);
+        Assert.assertEquals(1, s.heldPreAuthSends);
+        Assert.assertTrue(s.events.contains("reauth start"));
+        XiaomiConnectionDiagnostics.onDisconnected();
+    }
+
+    @Test
+    public void preAuthRecordIsStoredWhenAttemptEnds() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        XiaomiConnectionDiagnostics.onReceived();
+        XiaomiConnectionDiagnostics.onParseFailure();
+        XiaomiConnectionDiagnostics.onProcessed(
+                XiaomiRobustnessPolicy.HandleResult.FAILED, -1, -1);
+        XiaomiConnectionDiagnostics.event("link lost generation=1");
+        XiaomiConnectionDiagnostics.onDisconnected();
+        final List<XiaomiConnectionDiagnostics.Session> sessions =
+                XiaomiConnectionDiagnostics.sessions();
+        Assert.assertEquals(1, sessions.size());
+        Assert.assertEquals(0, sessions.get(0).authCompleted);
+        Assert.assertEquals(1, sessions.get(0).parseFailures);
+        Assert.assertEquals(1, sessions.get(0).failed);
+        Assert.assertTrue(sessions.get(0).events.contains("link lost"));
+        // Shown in the report, excluded from the battery verdict.
+        Assert.assertEquals(0, XiaomiConnectionDiagnostics.verdictSessions(sessions).size());
+        Assert.assertTrue(XiaomiConnectionDiagnostics.report()
+                .contains("authentication did not complete"));
+    }
+
+    @Test
+    public void resendRotationDoesNotStarveTail() {
+        // Window 3 of 7 frames: head always, tail rotates.
+        Assert.assertArrayEquals(new int[]{0, 1, 2},
+                XiaomiRobustnessPolicy.resendIndices(7, 3, 0));
+        Assert.assertArrayEquals(new int[]{0, 3, 4},
+                XiaomiRobustnessPolicy.resendIndices(7, 3, 1));
+        Assert.assertArrayEquals(new int[]{0, 5, 6},
+                XiaomiRobustnessPolicy.resendIndices(7, 3, 2));
+        Assert.assertArrayEquals(new int[]{0},
+                XiaomiRobustnessPolicy.resendIndices(7, 1, 5));
+        Assert.assertArrayEquals(new int[]{0, 1, 2, 3},
+                XiaomiRobustnessPolicy.resendIndices(4, -1, 0));
+        Assert.assertEquals(0, XiaomiRobustnessPolicy.resendIndices(0, 3, 0).length);
+    }
+
+    @Test
+    public void heldExpiryAndStrictAbsentStatus() {
+        Assert.assertFalse(XiaomiRobustnessPolicy.heldSendExpired(1_000L, 1_000L
+                + XiaomiRobustnessPolicy.HELD_SEND_TTL_MS));
+        Assert.assertTrue(XiaomiRobustnessPolicy.heldSendExpired(1_000L, 1_001L
+                + XiaomiRobustnessPolicy.HELD_SEND_TTL_MS));
+        Assert.assertTrue(XiaomiRobustnessPolicy.authStatusAbsent(
+                "subtype=27 status=absent authStatus=absent unknown1=true"));
+        // unknown1 absent alone proves nothing about status fields.
+        Assert.assertFalse(XiaomiRobustnessPolicy.authStatusAbsent(
+                "subtype=27 status=0 authStatus=0 unknown1=absent"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.authStatusAbsent(
+                "subtype=27 status=absent authStatus=1"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.authStatusAbsent(null));
+    }
+
+    @Test
+    public void findingsEvidenceBoundaries() {
+        // Unknown commands keep receive-side loss undecided.
+        final XiaomiRobustnessPolicy.Evidence e = new XiaomiRobustnessPolicy.Evidence();
+        e.received = 30;
+        e.unknownCommands = 1;
+        String joined = String.join("\n", XiaomiRobustnessPolicy.findings(e));
+        Assert.assertTrue(joined.contains("receive-side-loss: UNDECIDED"));
+        e.unknownCommands = 0;
+        e.seqGaps = 1;
+        joined = String.join("\n", XiaomiRobustnessPolicy.findings(e));
+        Assert.assertTrue(joined.contains("receive-side-loss: UNDECIDED"));
+        e.seqGaps = 0;
+        e.preAuthDropped = 2;
+        joined = String.join("\n", XiaomiRobustnessPolicy.findings(e));
+        Assert.assertTrue(joined.contains("receive-side-loss: UNDECIDED"));
+
+        // One standing file cannot refute; two can.
+        final XiaomiRobustnessPolicy.Evidence st = new XiaomiRobustnessPolicy.Evidence();
+        st.standingFilesChecked = 1;
+        Assert.assertTrue(String.join("\n", XiaomiRobustnessPolicy.findings(st))
+                .contains("standing-data: UNDECIDED"));
+        st.standingFilesChecked = 2;
+        Assert.assertTrue(String.join("\n", XiaomiRobustnessPolicy.findings(st))
+                .contains("standing-data: REFUTED"));
+        st.standingDataSeen = true;
+        Assert.assertTrue(String.join("\n", XiaomiRobustnessPolicy.findings(st))
+                .contains("standing-data: CONFIRMED"));
+
+        // Window drops block the TX-window refutation.
+        final XiaomiRobustnessPolicy.Evidence w = new XiaomiRobustnessPolicy.Evidence();
+        w.capabilityRequests = 23;
+        w.capabilityResponses = 2;
+        w.firstBurstResponses = 0;
+        w.windowDropped = 5;
+        joined = String.join("\n", XiaomiRobustnessPolicy.findings(w));
+        Assert.assertTrue(joined.contains("initial-burst-unanswered: CONFIRMED"));
+        Assert.assertFalse(joined.contains("tx-window-overflow-is-cause: REFUTED"));
+    }
+
+    @Test
+    public void eventAndTimingRepeatsKeepCounts() {
+        String events = XiaomiConnectionDiagnostics.appendEvent("", 100L,
+                "window full, packet dropped fail-closed 2:2");
+        events = XiaomiConnectionDiagnostics.appendEvent(events, 250L,
+                "window full, packet dropped fail-closed 2:2");
+        events = XiaomiConnectionDiagnostics.appendEvent(events, 400L,
+                "window full, packet dropped fail-closed 2:2");
+        Assert.assertTrue(events.contains("(x3, last +400ms)"));
+        Assert.assertTrue(events.startsWith("+100ms"));
+        String timings = XiaomiConnectionDiagnostics.appendTiming("", 2, 2, 3100L);
+        timings = XiaomiConnectionDiagnostics.appendTiming(timings, 2, 2, 5200L);
+        timings = XiaomiConnectionDiagnostics.appendTiming(timings, 2, 1, 100L);
+        Assert.assertTrue(timings.contains("2:2+3100..5200x2"));
+        Assert.assertTrue(timings.contains("2:1+100"));
+    }
+
+    @Test
+    public void conditionIsOneShotButAppliesDuringConnection() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.setCondition(
+                XiaomiRobustnessPolicy.Condition.NO_WINDOW);
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        // Consumed: stored selection back to BASELINE for the next
+        // connection, while this connection keeps NO_WINDOW.
+        XiaomiConnectionDiagnostics.setCondition(
+                XiaomiRobustnessPolicy.Condition.BASELINE);
+        Assert.assertEquals(XiaomiRobustnessPolicy.Condition.BASELINE,
+                XiaomiConnectionDiagnostics.condition());
+        Assert.assertEquals(XiaomiRobustnessPolicy.Condition.NO_WINDOW,
+                XiaomiConnectionDiagnostics.effectiveCondition());
+        Assert.assertEquals("NO_WINDOW",
+                XiaomiConnectionDiagnostics.sessions().get(0).condition);
+        XiaomiConnectionDiagnostics.onDisconnected();
+        Assert.assertEquals(XiaomiRobustnessPolicy.Condition.BASELINE,
+                XiaomiConnectionDiagnostics.effectiveCondition());
+    }
+
+    @Test
+    public void windowDroppedRecordedPerItem() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        XiaomiConnectionDiagnostics.onWindowDropped(2, 2);
+        XiaomiConnectionDiagnostics.onWindowDropped(2, 2);
+        XiaomiConnectionDiagnostics.onWindowDropped(17, 10);
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        final XiaomiConnectionDiagnostics.Session s =
+                XiaomiConnectionDiagnostics.sessions().get(0);
+        Assert.assertEquals(3, s.windowDropped);
+        Assert.assertTrue(s.windowDroppedItems.contains("2:2x2"));
+        Assert.assertTrue(s.windowDroppedItems.contains("17:10x1"));
+        final String report = XiaomiConnectionDiagnostics.report();
+        Assert.assertTrue(report.contains("dropped by send window"));
+        Assert.assertTrue(report.contains("staggered re-request re-sends it"));
+        // Round-trip keeps the new counters.
+        final XiaomiConnectionDiagnostics.Session restored =
+                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
+        Assert.assertNotNull(restored);
+        Assert.assertEquals(3, restored.windowDropped);
+        Assert.assertEquals(s.windowDroppedItems, restored.windowDroppedItems);
+        Assert.assertEquals(s.authMs, restored.authMs);
+        XiaomiConnectionDiagnostics.onDisconnected();
+    }
+
+    @Test
+    public void repliesAllowedExperimentGate() {
+        // Off by default, never during a call, never with a phone
+        // number in the notification text.
+        Assert.assertFalse(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                false, false, "hello", "body", "app"));
+        Assert.assertTrue(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                true, false, "hello", "body", "app"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                true, true, "hello", "body", "app"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                true, false, "call 090-1234-5678", "body", "app"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                true, false, "hello", "+81 90 1234 5678", "app"));
+        Assert.assertTrue(XiaomiRobustnessPolicy.looksLikePhoneNumber("090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.looksLikePhoneNumber("jp.naver.line.android"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.looksLikePhoneNumber("12345"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.looksLikePhoneNumber(null));
+        Assert.assertFalse(XiaomiRobustnessPolicy.containsPhoneNumber("meeting at 12:30"));
+        // Every call phase blocks the experiment, outgoing and
+        // answered included, not only an incoming call.
+        Assert.assertFalse(XiaomiRobustnessPolicy.CallPhase.NONE
+                .blocksRepliesExperiment());
+        Assert.assertTrue(XiaomiRobustnessPolicy.CallPhase.INCOMING_RINGING
+                .blocksRepliesExperiment());
+        Assert.assertTrue(XiaomiRobustnessPolicy.CallPhase.OUTGOING
+                .blocksRepliesExperiment());
+        Assert.assertTrue(XiaomiRobustnessPolicy.CallPhase.ANSWERED
+                .blocksRepliesExperiment());
+        Assert.assertFalse(XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
+                true,
+                XiaomiRobustnessPolicy.CallPhase.OUTGOING.blocksRepliesExperiment(),
+                "hello", "body", "app"));
+    }
+
+    @Test
+    public void cannedSmsReplyOnlyForMatchingIncomingCall() {
+        final XiaomiRobustnessPolicy.CallPhase none =
+                XiaomiRobustnessPolicy.CallPhase.NONE;
+        final XiaomiRobustnessPolicy.CallPhase ringing =
+                XiaomiRobustnessPolicy.CallPhase.INCOMING_RINGING;
+        // Experiment on, no call in progress, phone-shaped
+        // destination: no SMS path. This is the case that must
+        // stay record-only however the destination is shaped.
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                none, "090-1234-5678", "090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                none, "09012345678", null));
+        // Outgoing and answered calls never send either.
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                XiaomiRobustnessPolicy.CallPhase.OUTGOING,
+                "090-1234-5678", "090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                XiaomiRobustnessPolicy.CallPhase.ANSWERED,
+                "090-1234-5678", "090-1234-5678"));
+        // Ringing incoming call with a matching destination is
+        // the only sending path; formatting and a trunk /
+        // country-code difference still match.
+        Assert.assertTrue(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "09012345678", "090-1234-5678"));
+        Assert.assertTrue(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "+81 90 1234 5678", "090-1234-5678"));
+        // A destination that does not match the ringing call,
+        // an unknown ringing number, and a non-phone destination
+        // are all record-only.
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "080-9999-0000", "090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "090-1234-5678", null));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "090-1234-5678", "?"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, "jp.naver.line.android", "090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.canSendCannedSmsReply(
+                ringing, null, "090-1234-5678"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.phoneNumbersMatch(
+                "12345678", "9012345678"));
+    }
+
+    @Test
+    public void repliesAllowedTestIsOneConnectionOnly() {
+        resetDiagnostics();
+        // Armed while disconnected: shows on, but is not active
+        // for a connection until that connection authenticates.
+        XiaomiConnectionDiagnostics.setRepliesAllowedTest(true);
+        Assert.assertTrue(XiaomiConnectionDiagnostics.repliesAllowedTest());
+        Assert.assertFalse(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection());
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected("AA:BB:CC:DD:EE:FF"));
+        Assert.assertTrue(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection());
+        // Re-authentication in the same connection keeps it.
+        Assert.assertFalse(XiaomiConnectionDiagnostics.onConnected("AA:BB:CC:DD:EE:FF"));
+        Assert.assertTrue(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection());
+        // It ends with the connection and does not carry into
+        // the next one.
+        XiaomiConnectionDiagnostics.onDisconnected();
+        Assert.assertFalse(XiaomiConnectionDiagnostics.repliesAllowedTest());
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        Assert.assertFalse(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection());
+        // Switched on during a connection: applies to this
+        // connection only, then turns itself off.
+        XiaomiConnectionDiagnostics.setRepliesAllowedTest(true);
+        Assert.assertTrue(
+                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection());
+        XiaomiConnectionDiagnostics.onDisconnected();
+        Assert.assertFalse(XiaomiConnectionDiagnostics.repliesAllowedTest());
+        // An attempt that ends before authentication also
+        // consumes the arming instead of leaving it on.
+        XiaomiConnectionDiagnostics.setRepliesAllowedTest(true);
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        XiaomiConnectionDiagnostics.onDisconnected();
+        Assert.assertFalse(XiaomiConnectionDiagnostics.repliesAllowedTest());
+    }
+
+    @Test
+    public void manualRecordShapesAndStorage() {
+        Assert.assertTrue(XiaomiRobustnessPolicy.validManualBloodPressure("120/80"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.validManualBloodPressure("80/120"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.validManualBloodPressure("120-80"));
+        Assert.assertTrue(XiaomiRobustnessPolicy.validManualDate("2026-12-28"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.validManualDate("2026-13-40"));
+        Assert.assertTrue(XiaomiRobustnessPolicy.validManualTravelMinutes("45"));
+        Assert.assertFalse(XiaomiRobustnessPolicy.validManualTravelMinutes("1441"));
+        Assert.assertEquals(3, XiaomiRobustnessPolicy.standingHours(0b10101));
+        Assert.assertEquals(0, XiaomiRobustnessPolicy.standingHours(0));
+
+        resetDiagnostics();
+        Assert.assertFalse(XiaomiConnectionDiagnostics.repliesAllowedTest());
+        XiaomiConnectionDiagnostics.setRepliesAllowedTest(true);
+        Assert.assertTrue(XiaomiConnectionDiagnostics.repliesAllowedTest());
+        XiaomiConnectionDiagnostics.setManualRecord(
+                XiaomiConnectionDiagnostics.MANUAL_BLOOD_PRESSURE, "120/80");
+        Assert.assertEquals("120/80", XiaomiConnectionDiagnostics.manualRecord(
+                XiaomiConnectionDiagnostics.MANUAL_BLOOD_PRESSURE));
+        // Manual values are screen-only: never in the shared report.
+        Assert.assertFalse(XiaomiConnectionDiagnostics.report().contains("120/80"));
+        Assert.assertTrue(XiaomiConnectionDiagnostics.manualRecordsDisplay()
+                .contains("120/80"));
+        // Clearing records deletes manual records too.
+        XiaomiConnectionDiagnostics.clear();
+        Assert.assertEquals("", XiaomiConnectionDiagnostics.manualRecord(
+                XiaomiConnectionDiagnostics.MANUAL_BLOOD_PRESSURE));
+        XiaomiConnectionDiagnostics.setRepliesAllowedTest(false);
+    }
+
+    @Test
+    public void featAppearanceRecorded() {
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        XiaomiConnectionDiagnostics.onFeatAppeared("feat_display_items");
+        XiaomiConnectionDiagnostics.onFeatAppeared("feat_display_items");
+        XiaomiConnectionDiagnostics.onFeatAppeared("feat_widgets");
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        final XiaomiConnectionDiagnostics.Session s =
+                XiaomiConnectionDiagnostics.sessions().get(0);
+        Assert.assertEquals("feat_display_items,feat_widgets", s.featKeys);
+        Assert.assertTrue(XiaomiConnectionDiagnostics.report()
+                .contains("feat keys appeared: feat_display_items,feat_widgets"));
+        final XiaomiConnectionDiagnostics.Session restored =
+                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
+        Assert.assertNotNull(restored);
+        Assert.assertEquals(s.featKeys, restored.featKeys);
+        XiaomiConnectionDiagnostics.onDisconnected();
+    }
 }

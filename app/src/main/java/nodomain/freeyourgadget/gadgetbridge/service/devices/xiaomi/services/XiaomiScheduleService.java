@@ -67,15 +67,15 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
 
     public static final int COMMAND_TYPE = 17;
 
-    private static final int CMD_ALARMS_GET = 0;
+    public static final int CMD_ALARMS_GET = 0;
     private static final int CMD_ALARMS_CREATE = 1;
     private static final int CMD_ALARMS_EDIT = 2;
     private static final int CMD_ALARMS_DELETE = 4;
-    private static final int CMD_SLEEP_MODE_GET = 8;
+    public static final int CMD_SLEEP_MODE_GET = 8;
     private static final int CMD_SLEEP_MODE_SET = 9;
-    private static final int CMD_WORLD_CLOCKS_GET = 10;
+    public static final int CMD_WORLD_CLOCKS_GET = 10;
     private static final int CMD_WORLD_CLOCKS_SET = 11;
-    private static final int CMD_REMINDERS_GET = 14;
+    public static final int CMD_REMINDERS_GET = 14;
     private static final int CMD_REMINDERS_CREATE = 15;
     private static final int CMD_REMINDERS_EDIT = 17;
     private static final int CMD_REMINDERS_DELETE = 18;

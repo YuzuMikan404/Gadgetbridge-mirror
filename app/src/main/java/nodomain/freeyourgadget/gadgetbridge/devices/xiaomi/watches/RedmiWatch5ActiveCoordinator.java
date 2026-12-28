@@ -71,6 +71,16 @@ public class RedmiWatch5ActiveCoordinator extends XiaomiCoordinator {
         return 20;
     }
 
+    // DailySummaryParser persists resting/max/min/average heart rate
+    // (slots 3/4/6/8) from this model's daily summary, the same
+    // evidence XiaomiWatch5Coordinator enables this on. Field
+    // presence on this model is recorded in diagnostics
+    // (dailySummaryFields) for on-device confirmation.
+    @Override
+    public boolean supportsHeartRateStats(@NonNull final GBDevice device) {
+        return true;
+    }
+
     @Override
     public DeviceKind getDeviceKind(@NonNull GBDevice device) {
         return DeviceKind.WATCH;

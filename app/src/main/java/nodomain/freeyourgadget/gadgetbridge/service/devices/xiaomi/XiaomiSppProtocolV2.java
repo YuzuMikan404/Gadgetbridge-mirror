@@ -194,6 +194,7 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                         deviceTxWin = sessionConfig.getTxWin();
                         deviceSendTimeout = sessionConfig.getSendTimeout();
                     }
+                    XiaomiConnectionDiagnostics.onSessionConfig(sessionConfig.getTxWin());
                     LOG.info("Received session config, opcode={}, maxPacketSize={}, txWin={}, sendTimeout={}",
                             sessionConfig.getOpCode(),
                             sessionConfig.getMaxPacketSize(),
@@ -353,6 +354,7 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                 final long announced = deviceSendTimeout > 0 ? deviceSendTimeout : RESEND_TIMEOUT_MILLIS;
                 final long waitMillis = Math.max(500L, Math.min(2_000L, announced));
                 if (!sendWindow.awaitSpace(limit, waitMillis)) {
+                    XiaomiConnectionDiagnostics.onTxWindowWarning();
                     LOG.warn("tx window {} still full after {} ms ({} unacked), sending anyway",
                             limit, waitMillis, sendWindow.unackedCount());
                 }

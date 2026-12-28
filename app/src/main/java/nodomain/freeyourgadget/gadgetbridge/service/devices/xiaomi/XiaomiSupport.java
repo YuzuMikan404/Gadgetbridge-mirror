@@ -482,7 +482,8 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
 
     protected void onAuthSuccess() {
         LOG.info("onAuthSuccess");
-        XiaomiConnectionDiagnostics.onConnected();
+        final GBDevice device = getDeviceOrNull();
+        XiaomiConnectionDiagnostics.onConnected(device != null ? device.getAddress() : null);
 
         getConnectionSpecificSupport().onAuthSuccess();
 

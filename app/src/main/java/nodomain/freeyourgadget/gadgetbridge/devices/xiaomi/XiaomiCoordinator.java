@@ -82,6 +82,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.WorkoutLoadSample;
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiUuids;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileId;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityTrackProvider;
@@ -592,12 +593,23 @@ public abstract class XiaomiCoordinator extends AbstractBLEDeviceCoordinator {
         //
         // Health
         //
-        if (supportsStressMeasurement(device) && supports(device, FEAT_STRESS) && supportsSpo2(device) && supports(device, FEAT_SPO2)) {
-            deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_alert_activity_stress_spo2);
-        } else if (supportsStressMeasurement(device) && supports(device, FEAT_STRESS)) {
-            deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_alert_activity_stress);
-        } else {
-            deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_activity);
+        // SpO2 and stress screens are chosen independently: a watch
+        // answering SpO2 but not stress still gets the SpO2 settings.
+        switch (XiaomiRobustnessPolicy.heartRateScreenChoice(
+                        supportsStressMeasurement(device) && supports(device, FEAT_STRESS),
+                        supportsSpo2(device) && supports(device, FEAT_SPO2))) {
+            case XiaomiRobustnessPolicy.HR_SCREEN_STRESS_SPO2:
+                deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_alert_activity_stress_spo2);
+                break;
+            case XiaomiRobustnessPolicy.HR_SCREEN_SPO2:
+                deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_alert_activity_spo2);
+                break;
+            case XiaomiRobustnessPolicy.HR_SCREEN_STRESS:
+                deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_alert_activity_stress);
+                break;
+            default:
+                deviceSpecificSettings.addRootScreen(R.xml.devicesettings_heartrate_sleep_activity);
+                break;
         }
         if (supports(device, FEAT_INACTIVITY)) {
             deviceSpecificSettings.addRootScreen(R.xml.devicesettings_inactivity_dnd_no_threshold);

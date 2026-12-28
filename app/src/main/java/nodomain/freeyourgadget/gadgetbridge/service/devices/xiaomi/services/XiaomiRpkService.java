@@ -46,6 +46,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.RpkList;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.RpkMessage;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.RpkSessionEnd;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
 
@@ -81,38 +82,39 @@ public class XiaomiRpkService extends AbstractXiaomiService implements XiaomiDat
     private final Map<String, ByteString> shaMap = new HashMap<>();
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_RPK_LAUNCHED:
                 onWearAppLaunched(cmd.getRpk().getRpkDel());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RPK_LIST:
                 handleRpkList(cmd.getRpk().getRpkList());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RPK_INSTALLED:
                 LOG.debug("Got rpk install complete notification");
                 requestRpkList();
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RPK_DELETE:
                 // Band may send a delete response in some cases
                 LOG.debug("Got rpk delete response");
                 requestRpkList();
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RPK_INSTALL:
                 final int installStatus = cmd.getRpk().getRpkInstallStart().getCmd();
                 LOG.debug("Got rpk install response, status={}", installStatus);
                 if (installStatus != 0) {
                     LOG.warn("Rpk install rejected with status {} for {}", installStatus, fwHelper != null ? fwHelper.getId() : "null");
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
                 LOG.debug("Rpk install accepted, starting upload");
                 setDeviceBusy();
                 getSupport().getDataUploadService().setCallback(this);
                 getSupport().getDataUploadService().requestUpload(XiaomiDataUploadService.TYPE_RPK, fwHelper.getBytes());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unknown rpk command {}: {}", cmd.getSubtype(), GB.hexdump(cmd.toByteArray()));
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     /**

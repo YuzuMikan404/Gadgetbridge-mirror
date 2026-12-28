@@ -245,8 +245,6 @@ public class XiaomiWeatherService extends AbstractXiaomiService {
 
         LOG.warn("Unhandled weather service command {}", cmd.getSubtype());
         return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
-        LOG.debug("Unhandled command content: {}", cmd);
-        return XiaomiRobustnessPolicy.HandleResult.HANDLED;
     }
 
     @Override

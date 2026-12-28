@@ -74,6 +74,16 @@ public class XiaomiDataUploadService extends AbstractXiaomiService {
         switch (cmd.getSubtype()) {
             case CMD_UPLOAD_START:
                 if (!(cmd.hasDataUpload() && cmd.getDataUpload().hasDataUploadAck())) {
+                    // Never proceed on a guessed ack (chunk size and
+                    // resume position would be invented), but do not
+                    // leave the upload wedged either: failing it here
+                    // clears currentBytes so a later upload can start.
+                    XiaomiConnectionDiagnostics.note("dataUploadAck missing uploadInProgress="
+                            + (currentBytes != null));
+                    if (currentBytes != null) {
+                        LOG.warn("Upload start without ack, failing upload");
+                        onUploadFinish(false);
+                    }
                     return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 }
                 final DataUploadAck dataUploadAck = cmd.getDataUpload().getDataUploadAck();

@@ -6369,6 +6369,40 @@ The result is the average of all the measurements.</string>
     <string name="debug_xiaomi_clear_title">Clear recorded connections</string>
     <string name="debug_xiaomi_clear_summary">Deletes stored records. A connection in progress keeps recording, so its record remains.</string>
     <string name="debug_xiaomi_share_subject">Xiaomi connection diagnostics (masked)</string>
+    <string name="debug_xiaomi_condition_title">A/B experiment condition</string>
+    <string name="debug_xiaomi_condition_summary">One variable at a time; applies to the next connection only, then returns to BASELINE automatically. Recorded in the diagnostics.</string>
+    <string-array name="debug_xiaomi_condition_entries">
+        <item>BASELINE (burst, window, retries)</item>
+        <item>NO_WINDOW (window pacing off)</item>
+        <item>NO_RETRY (retries off)</item>
+        <item>BURST_DELAY_10S (init after 10 s)</item>
+        <item>PACED_250MS (init paced 250 ms)</item>
+        <item>PACED_1000MS (init paced 1000 ms)</item>
+        <item>SINGLE_1S (probe +1 s, init +10 s)</item>
+        <item>SINGLE_3S (probe +3 s, init +10 s)</item>
+        <item>SINGLE_5S (probe +5 s, init +10 s)</item>
+    </string-array>
+    <string-array name="debug_xiaomi_condition_values">
+        <item>BASELINE</item>
+        <item>NO_WINDOW</item>
+        <item>NO_RETRY</item>
+        <item>BURST_DELAY_10S</item>
+        <item>PACED_250MS</item>
+        <item>PACED_1000MS</item>
+        <item>SINGLE_1S</item>
+        <item>SINGLE_3S</item>
+        <item>SINGLE_5S</item>
+    </string-array>
+    <string name="debug_xiaomi_replies_test_title">repliesAllowed experiment (app notifications)</string>
+    <string name="debug_xiaomi_replies_test_summary">Off by default, one connection only: it applies to the current connection, or to the next connection if switched on while disconnected, then turns itself off. App notifications without a phone number are sent with replies allowed, never during an incoming, outgoing or answered call. A reply returned by the watch is only recorded by length; no SMS is sent and nothing is acted on, whatever shape its destination has.</string>
+    <string name="debug_xiaomi_manual_bp_title">Manual blood pressure</string>
+    <string name="debug_xiaomi_manual_bp_summary">Alternative until the watch sample layout is evidenced. Shape: 120/80. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_manual_cycle_title">Manual cycle start date</string>
+    <string name="debug_xiaomi_manual_cycle_summary">Alternative until a watch path is evidenced. Shape: yyyy-MM-dd. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_manual_travel_title">Manual travel time (minutes)</string>
+    <string name="debug_xiaomi_manual_travel_summary">Alternative until the activity file layout is evidenced. Whole minutes. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_manual_workout_title">Workout memo</string>
+    <string name="debug_xiaomi_manual_workout_summary">Watch workout types are shown read-only in the report; editing on the watch has no evidenced command yet. This memo is stored only on this phone and never shared.</string>
     <string name="xiaomi_world_clocks_unsupported">World clocks were not sent: some selected cities are not supported yet</string>
     <string name="device_mac_address">MAC address</string>
     <string name="database">Database</string>

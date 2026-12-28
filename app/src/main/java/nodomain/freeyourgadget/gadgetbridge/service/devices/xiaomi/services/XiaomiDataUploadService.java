@@ -34,6 +34,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.DataUploadRequest;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLETypeConversions;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSendCallback;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.CheckSums;
@@ -72,7 +73,17 @@ public class XiaomiDataUploadService extends AbstractXiaomiService {
     public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_UPLOAD_START:
+                if (!(cmd.hasDataUpload() && cmd.getDataUpload().hasDataUploadAck())) {
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
+                }
                 final DataUploadAck dataUploadAck = cmd.getDataUpload().getDataUploadAck();
+                // Md5 verdict only; the digest itself is never recorded.
+                XiaomiConnectionDiagnostics.note("dataUploadAck md5="
+                        + XiaomiRobustnessPolicy.md5Verdict(
+                                currentBytes == null ? null : CheckSums.md5(currentBytes),
+                                dataUploadAck.hasMd5Sum()
+                                        ? dataUploadAck.getMd5Sum().toByteArray() : null)
+                        + " errnoPresent=" + dataUploadAck.hasErrno());
                 LOG.debug("Got upload start, unknown2={}, resumePosition={}", dataUploadAck.getErrno(), dataUploadAck.getResumePosition());
 
                 if (dataUploadAck.getErrno() != 0) {

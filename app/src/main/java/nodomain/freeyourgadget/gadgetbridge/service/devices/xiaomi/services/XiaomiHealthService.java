@@ -80,6 +80,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorkoutStatusWatch;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileFetcher;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileId;
@@ -194,79 +195,87 @@ public class XiaomiHealthService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_SET_USER_INFO:
                 LOG.debug("Got user info set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_ACTIVITY_FETCH_TODAY:
             case CMD_ACTIVITY_FETCH_PAST:
                 handleActivityFetchResponse(cmd.getSubtype(), cmd.getHealth().getActivityRequestFileIds().toByteArray());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_SPO2_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasSpo2())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleSpo2Config(cmd.getHealth().getSpo2());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_SPO2_SET:
                 LOG.debug("Got spo2 set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_HEART_RATE_SET:
                 LOG.debug("Got heart rate set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_HEART_RATE_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasHeartRate())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleHeartRateConfig(cmd.getHealth().getHeartRate());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STANDING_REMINDER_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasStandingReminder())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleStandingReminderConfig(cmd.getHealth().getStandingReminder());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STANDING_REMINDER_SET:
                 LOG.debug("Got standing reminder set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasStress())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleStressConfig(cmd.getHealth().getStress());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_SET:
                 LOG.debug("Got stress set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalNotification())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleGoalNotificationConfig(cmd.getHealth().getGoalNotification());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_SET:
                 LOG.debug("Got goal notification set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasGoalsConfig())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleGoalsConfig(cmd.getHealth().getGoalsConfig());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_SET:
                 LOG.debug("Got goals config set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_GET:
+                if (!(cmd.hasHealth() && cmd.getHealth().hasVitalityScore())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
                 handleVitalityScore(cmd.getHealth().getVitalityScore());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_SET:
                 LOG.debug("Got vitality score set ack, status={}", cmd.getStatus());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_WATCH_STATUS:
                 handleWorkoutStatus(cmd.getHealth().getWorkoutStatusWatch());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_WATCH_OPEN:
                 handleWorkoutOpen(cmd.getHealth().getWorkoutOpenWatch());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_REALTIME_STATS_EVENT:
                 handleRealtimeStats(cmd.getHealth().getRealTimeStats());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RAW_SENSOR_BATCH:
                 sleepAsAndroidManager.handleRawSensorBatch(cmd.getHealth().getRawSensorBatch());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WEAR_SPORT_DATA_V2A:
                 onWorkoutLiveStats();
                 sleepAsAndroidManager.handleWorkoutStatsWatch(cmd.getHealth().getWorkoutStatsWatch());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_STATS_PHONE:
                 LOG.debug("Got workout stats echo");
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unknown health command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     @Override
@@ -1147,6 +1156,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
         // as-is; there is no scaling or accumulation in this path, and a
         // one-shot measurement takes the first packet above 10, so the
         // packet count shows how early the accepted reading arrived.
+        XiaomiConnectionDiagnostics.note("heartRateAdopted packet recorded");
         XiaomiConnectionDiagnostics.onRealtimeObservation(
                 "Realtime stats (in memory only, not shared): packet #"
                         + realtimePacketCount

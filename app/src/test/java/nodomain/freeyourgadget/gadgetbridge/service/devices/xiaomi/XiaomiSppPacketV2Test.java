@@ -63,6 +63,33 @@ public class XiaomiSppPacketV2Test extends TestBase {
     }
 
     @Test
+    public void decodesSessionConfigValues() {
+        // Start session response announcing version 1.0.0, max packet size 32768,
+        // tx win 3 and send timeout 16000 ms, as captured from a Redmi Watch 5 Active.
+        final byte[] payload = new byte[]{
+                0x02,
+                0x01, 0x03, 0x00, 0x01, 0x00, 0x00,
+                0x02, 0x02, 0x00, 0x00, (byte) 0x80,
+                0x03, 0x02, 0x00, 0x03, 0x00,
+                0x04, 0x02, 0x00, (byte) 0x80, 0x3e,
+        };
+
+        final XiaomiSppPacketV2 packet =
+                XiaomiSppPacketV2.SessionConfigPacket.decodePayloadBytes(0, payload);
+
+        Assert.assertTrue(packet instanceof XiaomiSppPacketV2.SessionConfigPacket);
+        final XiaomiSppPacketV2.SessionConfigPacket sessionConfig =
+                (XiaomiSppPacketV2.SessionConfigPacket) packet;
+        Assert.assertEquals(
+                XiaomiSppPacketV2.SessionConfigPacket.OPCODE_START_SESSION_RESPONSE,
+                sessionConfig.getOpCode());
+        Assert.assertArrayEquals(new byte[]{0x01, 0x00, 0x00}, sessionConfig.getVersion());
+        Assert.assertEquals(32768, sessionConfig.getMaxPacketSize());
+        Assert.assertEquals(3, sessionConfig.getTxWin());
+        Assert.assertEquals(16000, sessionConfig.getSendTimeout());
+    }
+
+    @Test
     public void rejectsShortBuffer() {
         Assert.assertNull(XiaomiSppPacketV2.decode(new byte[]{(byte) 0xa5, (byte) 0xa5, 0x01}));
     }

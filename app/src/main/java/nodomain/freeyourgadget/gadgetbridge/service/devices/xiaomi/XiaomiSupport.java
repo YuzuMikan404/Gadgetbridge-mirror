@@ -316,6 +316,10 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
             LOG.warn("Dropping command type {} without subtype", cmd.getType());
             return;
         }
+        // Watched unhandled subtypes are recorded (counts only) on
+        // every path below, including pre-auth drops; they are never
+        // processed beyond the existing service dispatch.
+        XiaomiConnectionDiagnostics.onWatchedUnknown(cmd.getType(), cmd.getSubtype());
         // Authentication gate: before authentication completes, only
         // auth commands are processed; anything else is recorded and
         // dropped so plaintext/pre-auth traffic has no side effects.
@@ -330,7 +334,7 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         }
         if (!hasRequiredPayload(cmd)) {
             XiaomiConnectionDiagnostics.onProcessed(
-                    XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD,
+                    XiaomiRobustnessPolicy.HandleResult.DROPPED_EMPTY_RESPONSE,
                     cmd.getType(), cmd.getSubtype());
             LOG.warn("Dropping empty capability response {}:{}",
                     cmd.getType(), cmd.getSubtype());

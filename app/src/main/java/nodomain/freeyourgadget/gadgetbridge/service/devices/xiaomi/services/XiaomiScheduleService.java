@@ -17,6 +17,7 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services;
 
 import android.content.Intent;
+import android.widget.Toast;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
@@ -36,6 +37,7 @@ import java.util.Set;
 import java.util.TimeZone;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHandler;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
@@ -58,8 +60,10 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.Schedule;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WearCommon;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorldClocks;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
+import nodomain.freeyourgadget.gadgetbridge.util.GB;
 import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 
 public class XiaomiScheduleService extends AbstractXiaomiService {
@@ -95,8 +99,40 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     private static final Map<String, String> WORLD_CLOCK_CODES = new HashMap<String, String>() {{
         put("Europe/Lisbon", "C173");
         put("Australia/Sydney", "C151");
-        // TODO map everything
+        // TODO map everything. Only these two codes are evidenced; do not
+        // guess codes for other timezones. Unmapped clocks abort the send
+        // (see mapWorldClockCodes) instead of sending a partial list that
+        // could replace the clocks configured on the watch.
     }};
+
+    public static String worldClockCodeFor(final String timeZoneId) {
+        return WORLD_CLOCK_CODES.get(timeZoneId);
+    }
+
+    /** Maps every timezone to its watch code, or returns null when any
+     * timezone has no evidenced code, so nothing partial is sent. */
+    public static java.util.List<String> mapWorldClockCodes(final java.util.List<String> timeZoneIds) {
+        final java.util.List<String> codes = new java.util.ArrayList<>(timeZoneIds.size());
+        for (final String timeZoneId : timeZoneIds) {
+            final String code = worldClockCodeFor(timeZoneId);
+            if (code == null) {
+                return null;
+            }
+            codes.add(code);
+        }
+        return codes;
+    }
+
+    /** How many of the selected timezones have no evidenced watch code. */
+    public static int unmappedWorldClockCount(final java.util.List<String> timeZoneIds) {
+        int unmapped = 0;
+        for (final String timeZoneId : timeZoneIds) {
+            if (worldClockCodeFor(timeZoneId) == null) {
+                unmapped++;
+            }
+        }
+        return unmapped;
+    }
 
     // Map of alarm position to Alarm/Reminder, as returned by the watch, indexed by GB position (0-indexed),
     // does NOT match the ID returned by the watch, but should be offset by 1
@@ -402,15 +438,29 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     }
 
     public void onSetWorldClocks(final ArrayList<? extends WorldClock> clocks) {
-        final var worldClocksBuilder = WorldClocks.newBuilder();
-
+        final java.util.List<String> timeZoneIds = new java.util.ArrayList<>(clocks.size());
         for (final WorldClock clock : clocks) {
-            final String clockCode = WORLD_CLOCK_CODES.get(clock.getTimeZoneId());
-            if (clockCode != null) {
-                worldClocksBuilder.addWorldClock(clockCode);
-            } else {
-                LOG.warn("Unknown timezone code for {}", clock.getTimeZoneId());
-            }
+            timeZoneIds.add(clock.getTimeZoneId());
+        }
+        final java.util.List<String> codes = mapWorldClockCodes(timeZoneIds);
+        if (codes == null) {
+            // Sending only the mapped subset could replace the watch's
+            // clocks with a partial list. Send nothing until every
+            // selected timezone has an evidenced code. The abort is not
+            // silent: the user is told, and the diagnostics record keeps
+            // the counts (not the selected cities).
+            LOG.warn("Not sending world clocks: no evidenced code for one of {}", timeZoneIds);
+            XiaomiConnectionDiagnostics.note("worldClocks send aborted unmapped="
+                    + unmappedWorldClockCount(timeZoneIds)
+                    + " total=" + timeZoneIds.size());
+            GB.toast(GBApplication.getContext(),
+                    R.string.xiaomi_world_clocks_unsupported,
+                    Toast.LENGTH_LONG, GB.WARN);
+            return;
+        }
+        final var worldClocksBuilder = WorldClocks.newBuilder();
+        for (final String clockCode : codes) {
+            worldClocksBuilder.addWorldClock(clockCode);
         }
 
         final var schedule = Schedule.newBuilder()
@@ -433,6 +483,9 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
 
     public void handleWorldClocks(final nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorldClocks worldClocks) {
         LOG.info("Got {} world clocks: {}", worldClocks.getWorldClockCount(), worldClocks.getWorldClockList());
+        // Count only in the diagnostics record; the configured cities
+        // themselves are not recorded.
+        XiaomiConnectionDiagnostics.note("worldClocks count=" + worldClocks.getWorldClockCount());
         // TODO map the world clock codes
     }
 

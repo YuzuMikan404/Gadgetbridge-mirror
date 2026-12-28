@@ -101,6 +101,11 @@ public class XiaomiSettingsCustomizer implements DeviceSpecificSettingsCustomize
             irregularRhythmAlertPref.setVisible(prefs.getBoolean(XiaomiPreferences.FEAT_IRREGULAR_RHYTHM_ALERT, false));
         }
 
+        final Preference breathingScorePref = handler.findPreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_SLEEP_BREATHING_QUALITY_MONITORING);
+        if (breathingScorePref != null) {
+            breathingScorePref.setVisible(prefs.getBoolean(XiaomiPreferences.FEAT_BREATHING_SCORE, false));
+        }
+
         final Preference sleepRespiratoryRatePref = handler.findPreference(DeviceSettingsPreferenceConst.PREF_HEARTRATE_SLEEP_RESPIRATORY_RATE_MONITORING);
         if (sleepRespiratoryRatePref != null) {
             sleepRespiratoryRatePref.setVisible(prefs.getBoolean(XiaomiPreferences.FEAT_SLEEP_RESPIRATORY_RATE, false));

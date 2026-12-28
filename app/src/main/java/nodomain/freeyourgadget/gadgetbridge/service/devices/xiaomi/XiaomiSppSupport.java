@@ -221,6 +221,7 @@ public class XiaomiSppSupport extends XiaomiConnectionSupport {
         if (handler != null) {
             handler.handle(payload);
         } else {
+            XiaomiConnectionDiagnostics.onUnknownChannel();
             LOG.warn("Unhandled SppPacket on channel {}", channel);
         }
     }
@@ -249,6 +250,11 @@ public class XiaomiSppSupport extends XiaomiConnectionSupport {
 
     @Override
     public void sendDataChunk(final String taskName, final byte[] chunk, @Nullable final XiaomiSendCallback callback) {
+        if (!mXiaomiSupport.isAuthenticated()) {
+            XiaomiConnectionDiagnostics.event("pre-auth data chunk dropped");
+            LOG.warn("Dropping data chunk before authentication: {}", taskName);
+            return;
+        }
         LOG.debug("sendDataChunk(): encoded data chunk for task '{}': {}", taskName, GB.lazyHexdump(chunk));
         final TransactionBuilder builder = this.commsSupport.createTransactionBuilder("send " + taskName);
         mProtocol.writePacket(builder, Channel.Data, chunk);
@@ -263,6 +269,8 @@ public class XiaomiSppSupport extends XiaomiConnectionSupport {
     private void handleVersionPacket(final byte[] payloadBytes) {
         // remove timeout actions from handler
         mVersionResponseTimeoutHandler.removeCallbacksAndMessages(null);
+        XiaomiConnectionDiagnostics.event("version packet received bytes="
+                + (payloadBytes == null ? 0 : payloadBytes.length));
 
         if (payloadBytes != null && payloadBytes.length > 0) {
             LOG.debug("Received SPP protocol version: {}", GB.hexdump(payloadBytes));
@@ -276,6 +284,13 @@ public class XiaomiSppSupport extends XiaomiConnectionSupport {
                 LOG.info("handleVersionPacket(): detected protocol version higher than 2, switching protocol");
                 mProtocol.dispose();
                 mProtocol = new XiaomiSppProtocolV2(this);
+                XiaomiConnectionDiagnostics.event("protocol spp v2");
+            } else {
+                // V1 has no receive-sequence check, send window or
+                // ack priority; record that limit in the session so
+                // findings are not read as if V2 protections applied.
+                XiaomiConnectionDiagnostics.event(
+                        "protocol spp v1 no-seq no-window no-ack-priority");
             }
         }
 
@@ -295,6 +310,7 @@ public class XiaomiSppSupport extends XiaomiConnectionSupport {
     class VersionTimeoutRunnable implements Runnable {
         @Override
         public void run() {
+            XiaomiConnectionDiagnostics.event("reauth trigger version-response-timeout");
             LOG.warn("SPP protocol version request timed out");
             XiaomiSppSupport.this.handleVersionPacket(new byte[0]);
         }

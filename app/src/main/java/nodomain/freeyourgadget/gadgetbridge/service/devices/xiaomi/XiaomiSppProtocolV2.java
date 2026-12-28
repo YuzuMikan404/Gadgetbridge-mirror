@@ -68,6 +68,8 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
     private volatile int deviceTxWin = -1;
     /// Send timeout announced by the watch in its session config, -1 until received.
     private volatile int deviceSendTimeout = -1;
+    /// Incremented on dispose, so actions queued for a previous session do not send.
+    private volatile int generation = 0;
 
     public XiaomiSppProtocolV2(final XiaomiSppSupport support) {
         this.support = support;
@@ -131,6 +133,7 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
         sendWindow.clear();
         deviceTxWin = -1;
         deviceSendTimeout = -1;
+        generation++;
     }
 
     @Override
@@ -186,8 +189,11 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                 case PACKET_TYPE_SESSION_CONFIG: {
                     final XiaomiSppPacketV2.SessionConfigPacket sessionConfig =
                             (XiaomiSppPacketV2.SessionConfigPacket) decodedPacket;
-                    deviceTxWin = sessionConfig.getTxWin();
-                    deviceSendTimeout = sessionConfig.getSendTimeout();
+                    if (sessionConfig.getOpCode()
+                            == XiaomiSppPacketV2.SessionConfigPacket.OPCODE_START_SESSION_RESPONSE) {
+                        deviceTxWin = sessionConfig.getTxWin();
+                        deviceSendTimeout = sessionConfig.getSendTimeout();
+                    }
                     LOG.info("Received session config, opcode={}, maxPacketSize={}, txWin={}, sendTimeout={}",
                             sessionConfig.getOpCode(),
                             sessionConfig.getMaxPacketSize(),
@@ -327,19 +333,32 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
                 .build()
                 .getPacketPayloadBytes(support.getAuthService());
 
+        final int actionGeneration = generation;
         return new FunctionAction(socket -> {
+            if (actionGeneration != generation) {
+                LOG.warn("dropping queued packet from a previous session");
+                return true;
+            }
             // Stay within the window the watch announced in its session config. Some watches
-            // announce a small window (e.g. 3) and drop application commands sent beyond it,
-            // which is what the unpaced initialization burst ran into. The wait is bounded by
-            // the announced send timeout and then fails open, so a missing ack cannot stall
-            // the write queue for good; the resend timeout still covers the unacked frames.
+            // announce a small window (e.g. 3); whether commands sent beyond it are dropped
+            // is not proven, but pacing to the announced window is the conservative reading
+            // and the unpaced initialization burst is the main suspect for unanswered
+            // capability queries. The wait runs on the write thread, so ack and resend
+            // actions queued behind it are delayed as well; it is therefore capped well
+            // below the resend timeout and then fails open, so a missing ack cannot stall
+            // the queue or starve resends for long.
             final int txWin = deviceTxWin;
             if (txWin > 0) {
                 final int limit = Math.min(txWin, XiaomiSppV2SendWindow.MAX_TRACKED_FRAMES);
-                final long waitMillis = deviceSendTimeout > 0 ? deviceSendTimeout : RESEND_TIMEOUT_MILLIS;
+                final long announced = deviceSendTimeout > 0 ? deviceSendTimeout : RESEND_TIMEOUT_MILLIS;
+                final long waitMillis = Math.max(500L, Math.min(2_000L, announced));
                 if (!sendWindow.awaitSpace(limit, waitMillis)) {
                     LOG.warn("tx window {} still full after {} ms ({} unacked), sending anyway",
                             limit, waitMillis, sendWindow.unackedCount());
+                }
+                if (actionGeneration != generation) {
+                    LOG.warn("dropping queued packet from a previous session");
+                    return true;
                 }
             }
             final int sequenceNumber = sendWindow.nextSequenceNumber();

@@ -72,6 +72,63 @@ public class XiaomiSppV2SendWindowTest {
     }
 
     @Test
+    public void awaitSpaceReturnsWhenBelowTheLimit() {
+        final XiaomiSppV2SendWindow window = new XiaomiSppV2SendWindow();
+        send(window, 2);
+
+        Assert.assertTrue(window.awaitSpace(3, 0));
+        Assert.assertTrue(window.awaitSpace(0, 0));
+        Assert.assertTrue(window.awaitSpace(-1, 0));
+    }
+
+    @Test
+    public void awaitSpaceTimesOutWhenTheWindowStaysFull() {
+        final XiaomiSppV2SendWindow window = new XiaomiSppV2SendWindow();
+        send(window, 3);
+
+        Assert.assertFalse(window.awaitSpace(3, 50));
+        Assert.assertEquals(3, window.unackedCount());
+    }
+
+    @Test
+    public void awaitSpaceWakesOnAck() throws Exception {
+        final XiaomiSppV2SendWindow window = new XiaomiSppV2SendWindow();
+        send(window, 3);
+
+        final Thread acker = new Thread(() -> {
+            try {
+                Thread.sleep(50);
+            } catch (final InterruptedException ignored) {
+            }
+            window.onAck(0);
+        });
+        acker.start();
+
+        Assert.assertTrue(window.awaitSpace(3, 5_000));
+        acker.join();
+        Assert.assertEquals(2, window.unackedCount());
+    }
+
+    @Test
+    public void awaitSpaceWakesOnClear() throws Exception {
+        final XiaomiSppV2SendWindow window = new XiaomiSppV2SendWindow();
+        send(window, 3);
+
+        final Thread clearer = new Thread(() -> {
+            try {
+                Thread.sleep(50);
+            } catch (final InterruptedException ignored) {
+            }
+            window.clear();
+        });
+        clearer.start();
+
+        Assert.assertTrue(window.awaitSpace(3, 5_000));
+        clearer.join();
+        Assert.assertTrue(window.isEmpty());
+    }
+
+    @Test
     public void clearRestartsTheSequence() {
         final XiaomiSppV2SendWindow window = new XiaomiSppV2SendWindow();
         send(window, 3);

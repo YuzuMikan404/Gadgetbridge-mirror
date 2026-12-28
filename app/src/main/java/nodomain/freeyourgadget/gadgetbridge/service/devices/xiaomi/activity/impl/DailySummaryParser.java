@@ -124,6 +124,24 @@ public class DailySummaryParser extends XiaomiActivityParser {
         }
         XiaomiConnectionDiagnostics.note(
                 "standingData present=" + (sample.getStanding() != null));
+        // Presence only (never values) for daily-summary fields that
+        // are persisted but have no display consumer yet, so the next
+        // display decision rests on which fields this model reports.
+        XiaomiConnectionDiagnostics.note("dailySummaryFields"
+                + " hrResting=" + (sample.getHrResting() != null)
+                + " hrMax=" + (sample.getHrMax() != null)
+                + " hrMin=" + (sample.getHrMin() != null)
+                + " hrAvg=" + (sample.getHrAvg() != null)
+                + " stressAvg=" + (sample.getStressAvg() != null)
+                + " stressMax=" + (sample.getStressMax() != null)
+                + " stressMin=" + (sample.getStressMin() != null)
+                + " standing=" + (sample.getStanding() != null)
+                + " recoveryHours=" + (sample.getRecoveryHours() != null)
+                + " spo2Max=" + (sample.getSpo2Max() != null)
+                + " spo2Min=" + (sample.getSpo2Min() != null)
+                + " spo2Avg=" + (sample.getSpo2Avg() != null)
+                + " trainingLoadDay=" + (sample.getTrainingLoadDay() != null)
+                + " vitalityCurrent=" + (sample.getVitalityCurrent() != null));
 
         LOG.debug("Persisting 1 daily summary sample");
 

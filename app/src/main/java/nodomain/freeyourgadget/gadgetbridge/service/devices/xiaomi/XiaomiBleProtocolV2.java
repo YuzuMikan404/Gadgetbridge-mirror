@@ -45,6 +45,8 @@ public class XiaomiBleProtocolV2 extends AbstractXiaomiBleProtocol {
     private BluetoothGattCharacteristic btCharacteristicWrite;
 
     private final AtomicInteger packetSequenceCounter = new AtomicInteger(0);
+    private final XiaomiRobustnessPolicy.ReceiveSeqTracker receiveSeq =
+            new XiaomiRobustnessPolicy.ReceiveSeqTracker();
     private int maxWriteSize = 244; // MTU of 247 - 3 bytes for the ATT overhead
 
     private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -99,6 +101,7 @@ public class XiaomiBleProtocolV2 extends AbstractXiaomiBleProtocol {
     @Override
     public void reset() {
         packetSequenceCounter.set(0);
+        receiveSeq.reset();
         buffer.reset();
     }
 
@@ -180,6 +183,7 @@ public class XiaomiBleProtocolV2 extends AbstractXiaomiBleProtocol {
         if (handler != null) {
             handler.handle(payload);
         } else {
+            XiaomiConnectionDiagnostics.onUnknownChannel();
             LOG.warn("Unhandled SppPacket on channel {}", channel);
         }
     }
@@ -313,28 +317,58 @@ public class XiaomiBleProtocolV2 extends AbstractXiaomiBleProtocol {
         final XiaomiSppPacketV2 decodedPacket = XiaomiSppPacketV2.decode(rxBuf);
         if (decodedPacket != null) {
             switch (decodedPacket.getPacketType()) {
-                case PACKET_TYPE_SESSION_CONFIG:
-                    // TODO handle device's session config
-                    LOG.info("Received session config, opcode={}", ((XiaomiSppPacketV2.SessionConfigPacket) decodedPacket).getOpCode());
-                    xiaomiSupport.getAuthService().startEncryptedHandshake();
+                case PACKET_TYPE_SESSION_CONFIG: {
+                    // Same gate as SPP: only a start-session response
+                    // (re)starts authentication; other opcodes are
+                    // recorded and do not restart the handshake.
+                    final XiaomiSppPacketV2.SessionConfigPacket sessionConfig =
+                            (XiaomiSppPacketV2.SessionConfigPacket) decodedPacket;
+                    LOG.info("Received session config, opcode={}", sessionConfig.getOpCode());
+                    XiaomiConnectionDiagnostics.onSessionConfig(sessionConfig.getTxWin());
+                    XiaomiConnectionDiagnostics.event("session config opcode="
+                            + sessionConfig.getOpCode() + " txWin=" + sessionConfig.getTxWin());
+                    if (sessionConfig.getOpCode()
+                            == XiaomiSppPacketV2.SessionConfigPacket.OPCODE_START_SESSION_RESPONSE) {
+                        receiveSeq.reset();
+                        xiaomiSupport.getAuthService().startEncryptedHandshake();
+                    } else {
+                        XiaomiConnectionDiagnostics.event(
+                                "session config not start-response, auth not restarted");
+                    }
                     break;
-                case PACKET_TYPE_DATA:
+                }
+                case PACKET_TYPE_DATA: {
                     XiaomiSppPacketV2.DataPacket dataPacket = (XiaomiSppPacketV2.DataPacket) decodedPacket;
+                    sendAck(decodedPacket.getSequenceNumber());
+                    final int seqCheck = receiveSeq.check(decodedPacket.getSequenceNumber());
+                    if (seqCheck == 1) {
+                        XiaomiConnectionDiagnostics.onProcessed(
+                                XiaomiRobustnessPolicy.HandleResult.DROPPED_DUPLICATE,
+                                -1, decodedPacket.getSequenceNumber());
+                        break;
+                    }
+                    if (seqCheck == 2) {
+                        XiaomiConnectionDiagnostics.onSeqGap();
+                    }
                     try {
                         onPacketReceived(dataPacket.getChannel(), dataPacket.getPayloadBytes(xiaomiSupport.getAuthService()));
                     } catch (final Exception ex) {
+                        XiaomiConnectionDiagnostics.onDecryptFailure();
                         LOG.error("Exception while handling received packet", ex);
                     }
-                    // TODO: only directly ack protobuf packets, bulk ack others
-                    sendAck(decodedPacket.getSequenceNumber());
                     break;
+                }
                 case PACKET_TYPE_ACK:
                     LOG.debug("receive ack for packet {}", decodedPacket.getSequenceNumber());
+                    XiaomiConnectionDiagnostics.onAck(false);
                     break;
                 case PACKET_TYPE_NACK:
                     LOG.warn("receive nack, watch expects packet {}", decodedPacket.getSequenceNumber());
+                    XiaomiConnectionDiagnostics.event("nack received seq="
+                            + decodedPacket.getSequenceNumber());
                     break;
                 default:
+                    XiaomiConnectionDiagnostics.onUnknownChannel();
                     LOG.warn("Unhandled packet with type {} (decoded type {})", decodedPacket.getPacketType(), decodedPacket.getClass().getSimpleName());
                     break;
             }

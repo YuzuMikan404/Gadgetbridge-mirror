@@ -162,6 +162,10 @@ public class XiaomiAuthService extends AbstractXiaomiService {
                         cmd.getAuth().getAuthStep4().hasUnknown1(), cmd.getAuth().getAuthStep4().getUnknown1(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability(), cmd.getAuth().getAuthStep4().getDeviceCapability(),
                         cmd.getAuth().getAuthStep4().hasDeviceCapability2(), cmd.getAuth().getAuthStep4().getDeviceCapability2());
+                XiaomiConnectionDiagnostics.onAuthStatus("subtype=" + cmd.getSubtype()
+                        + " status=" + (cmd.hasStatus() ? cmd.getStatus() : -1)
+                        + " authStatus=" + (cmd.hasAuth() && cmd.getAuth().hasStatus() ? cmd.getAuth().getStatus() : -1)
+                        + " unknown1=" + (cmd.getAuth().getAuthStep4().hasUnknown1() ? String.valueOf(cmd.getAuth().getAuthStep4().getUnknown1()) : "absent"));
                 if (cmd.getSubtype() == CMD_AUTH || cmd.getAuth().getStatus() == 1) {
                     encryptionInitialized = cmd.getSubtype() == CMD_AUTH;
 

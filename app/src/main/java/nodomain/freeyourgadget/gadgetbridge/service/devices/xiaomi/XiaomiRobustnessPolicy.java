@@ -36,6 +36,10 @@ public final class XiaomiRobustnessPolicy {
         DROPPED_NO_SUBTYPE,
         DROPPED_PRE_AUTH,
         DROPPED_BAD_PAYLOAD,
+        /** Tracked capability response without its top-level payload. */
+        DROPPED_EMPTY_RESPONSE,
+        /** Payload present but a required nested field is absent. */
+        DROPPED_MISSING_REQUIRED,
         DROPPED_BAD_STATUS,
         DROPPED_DUPLICATE,
         FAILED
@@ -655,5 +659,55 @@ public final class XiaomiRobustnessPolicy {
                 ? "not-sent-commands-spontaneous: CONFIRMED (watch sent one unprompted)"
                 : "not-sent-commands-spontaneous: UNDECIDED (none received; operate the watch setting once)");
         return out.toArray(new String[0]);
+    }
+
+    /** Subtypes with no handler that must still be recorded reliably
+     * when received (record only, never processed or answered):
+     * schedule edit/delete acks, notification 3/4, system 47/59,
+     * RPK launch/session/message, and every calendar command. */
+    public static boolean isWatchedUnknown(final int type, final int subtype) {
+        if (type == 12) {
+            return true;
+        }
+        switch (type) {
+            case 17: return subtype == 2 || subtype == 4 || subtype == 17 || subtype == 18;
+            case 7: return subtype == 3 || subtype == 4;
+            case 2: return subtype == 47 || subtype == 59;
+            case 20: return subtype == 4 || subtype == 7 || subtype == 8;
+            default: return false;
+        }
+    }
+
+    /** breathingScore: 0 = unsupported, 1 = on, 2 = off (proto comment).
+     * The toggle exists only when the field is present and non-zero,
+     * matching irregularRhythmAlert / sleepRespiratoryRate. */
+    public static boolean breathingScoreSupported(final boolean present, final int value) {
+        return present && value != 0;
+    }
+
+    public static final int HR_SCREEN_BASE = 0;
+    public static final int HR_SCREEN_STRESS = 1;
+    public static final int HR_SCREEN_SPO2 = 2;
+    public static final int HR_SCREEN_STRESS_SPO2 = 3;
+
+    /** Heart-rate settings screen choice: SpO2 must not depend on the
+     * stress feature flag, and vice versa. */
+    public static int heartRateScreenChoice(final boolean featStress, final boolean featSpo2) {
+        if (featStress && featSpo2) return HR_SCREEN_STRESS_SPO2;
+        if (featSpo2) return HR_SCREEN_SPO2;
+        if (featStress) return HR_SCREEN_STRESS;
+        return HR_SCREEN_BASE;
+    }
+
+    /** DataUploadAck md5 verdict; the digest itself is never recorded. */
+    public static String md5Verdict(final byte[] expected, final byte[] actual) {
+        if (actual == null || actual.length == 0) return "absent";
+        if (expected == null || expected.length == 0) return "no-upload";
+        if (expected.length != actual.length) return "mismatch";
+        int diff = 0;
+        for (int i = 0; i < expected.length; i++) {
+            diff |= expected[i] ^ actual[i];
+        }
+        return diff == 0 ? "match" : "mismatch";
     }
 }

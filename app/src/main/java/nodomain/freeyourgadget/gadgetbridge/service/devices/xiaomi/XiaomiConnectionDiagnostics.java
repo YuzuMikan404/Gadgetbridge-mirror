@@ -416,8 +416,8 @@ public final class XiaomiConnectionDiagnostics {
             dst.events = dst.events.isEmpty() ? src.events
                     : dst.events + "; " + src.events;
         }
-        if (!src.notes.isEmpty() && !dst.notes.contains(src.notes)) {
-            dst.notes = dst.notes.isEmpty() ? src.notes : dst.notes + "; " + src.notes;
+        for (final String entry : src.notes.split("; ")) {
+            dst.notes = appendNote(dst.notes, entry);
         }
     }
 
@@ -961,23 +961,37 @@ public final class XiaomiConnectionDiagnostics {
         lastRealtimeObservation = "";
     }
 
-    public static synchronized void note(final String note) {
-        final Session current = targetLocked();
-        final String clean = sanitize(note);
-        if (clean.isEmpty()) {
-            return;
+    static final int NOTES_MAX_LENGTH = 1200;
+
+    /** Append one note entry, exact-entry de-duplicated, keeping the
+     * newest entries within the bound: when full, the oldest whole
+     * entries are dropped so a new record is never silently lost
+     * behind old ones. */
+    static String appendNote(final String notes, final String clean) {
+        if (clean == null || clean.isEmpty()) {
+            return notes;
         }
-        // Exact-entry de-duplication: a substring check would drop a
-        // note that merely extends an earlier one.
-        for (final String entry : current.notes.split("; ")) {
+        for (final String entry : notes.split("; ")) {
             if (entry.equals(clean)) {
-                return;
+                return notes;
             }
         }
-        current.notes = current.notes.isEmpty() ? clean : current.notes + "; " + clean;
-        if (current.notes.length() > 1200) {
-            current.notes = current.notes.substring(0, 1200);
+        String joined = notes.isEmpty() ? clean : notes + "; " + clean;
+        while (joined.length() > NOTES_MAX_LENGTH) {
+            final int cut = joined.indexOf("; ");
+            if (cut < 0) {
+                // Single oversized entry: keep its tail, bounded.
+                joined = joined.substring(joined.length() - NOTES_MAX_LENGTH);
+                break;
+            }
+            joined = joined.substring(cut + 2);
         }
+        return joined;
+    }
+
+    public static synchronized void note(final String note) {
+        final Session current = targetLocked();
+        current.notes = appendNote(current.notes, sanitize(note));
         persistLocked();
     }
 
@@ -1137,9 +1151,17 @@ public final class XiaomiConnectionDiagnostics {
     private static void recordUnhandledLocked(final int type, final int subtype) {
         final Session target = targetLocked();
         final String key = type + ":" + subtype;
-        if (!target.unhandled.contains(key) && target.unhandled.length() < 300) {
+        for (final String entry : target.unhandled.split(",")) {
+            if (entry.equals(key)) {
+                return;
+            }
+        }
+        if (target.unhandled.length() < 300) {
             target.unhandled = target.unhandled.isEmpty() ? key
                     : target.unhandled + "," + key;
+        } else if (!target.unhandled.endsWith(",+overflow")) {
+            // Bounded, but never silent about the loss.
+            target.unhandled = target.unhandled + ",+overflow";
         }
     }
 
@@ -1160,7 +1182,21 @@ public final class XiaomiConnectionDiagnostics {
             }
         }
         if (items.length() >= 300) {
-            return items;
+            // Bounded, but never silent: count arrivals that did
+            // not fit in a trailing "+overflowxN" entry instead of
+            // dropping them without a trace.
+            final String marker = "+overflowx";
+            final int at = items.lastIndexOf("," + marker);
+            if (at >= 0) {
+                int count = 1;
+                try {
+                    count = Integer.parseInt(items.substring(at + 1 + marker.length()));
+                } catch (final NumberFormatException e) {
+                    count = 1;
+                }
+                return items.substring(0, at + 1) + marker + (count + 1);
+            }
+            return items + "," + marker + "1";
         }
         return items.isEmpty() ? key + "x1" : items + "," + key + "x1";
     }

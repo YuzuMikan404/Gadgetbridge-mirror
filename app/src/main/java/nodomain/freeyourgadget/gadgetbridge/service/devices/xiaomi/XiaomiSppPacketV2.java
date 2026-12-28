@@ -142,7 +142,7 @@ public abstract class XiaomiSppPacketV2 {
             }
 
             public Builder setVersion(final byte[] version) {
-                this.version = version;
+                this.version = version != null ? version.clone() : null;
                 return this;
             }
 
@@ -187,7 +187,7 @@ public abstract class XiaomiSppPacketV2 {
         }
 
         public byte[] getVersion() {
-            return this.version;
+            return this.version != null ? this.version.clone() : null;
         }
 
         public int getMaxPacketSize() {

@@ -36,6 +36,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.Watchface;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WatchfaceInstallStart;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WatchfaceList;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 
 public class XiaomiWatchfaceService extends AbstractXiaomiService implements XiaomiDataUploadService.Callback {
@@ -69,34 +70,35 @@ public class XiaomiWatchfaceService extends AbstractXiaomiService implements Xia
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_WATCHFACE_LIST:
                 handleWatchfaceList(cmd.getWatchface().getWatchfaceList());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WATCHFACE_SET:
                 LOG.debug("Got watchface set response, ack={}", cmd.getWatchface().getAck());
                 //requestWatchfaceList();
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WATCHFACE_DELETE:
                 LOG.debug("Got watchface delete response, ack={}", cmd.getWatchface().getAck());
                 requestWatchfaceList();
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WATCHFACE_INSTALL:
                 final int installStatus = cmd.getWatchface().getInstallStatus();
                 if (installStatus != 0) {
                     LOG.warn("Invalid watchface install status {} for {}", installStatus, fwHelper.getId());
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 LOG.debug("Watchface install status 0, uploading");
                 setDeviceBusy();
                 getSupport().getDataUploadService().setCallback(this);
                 getSupport().getDataUploadService().requestUpload(XiaomiDataUploadService.TYPE_WATCHFACE, fwHelper.getBytes());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unknown watchface command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     public void requestWatchfaceList() {

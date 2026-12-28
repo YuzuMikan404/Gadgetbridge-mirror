@@ -730,6 +730,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         final String allScreensLabelsPrefValue = StringUtils.join(",", allScreensLabels.toArray(new String[0])).toString();
         final String prefValue = StringUtils.join(",", enabledScreens.toArray(new String[0])).toString();
 
+        XiaomiConnectionDiagnostics.note("displayItems count=" + displayItems.getDisplayItemCount());
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 .withPreference(XiaomiPreferences.FEAT_DISPLAY_ITEMS, displayItems.getDisplayItemCount() > 0)
                 .withPreference(DeviceSettingsUtils.getPrefPossibleValuesKey(HuamiConst.PREF_DISPLAY_ITEMS_SORTABLE), allScreensPrefValue)
@@ -748,6 +749,8 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             codes.add(String.valueOf(workoutType.getType()));
         }
 
+        XiaomiConnectionDiagnostics.onWorkoutTypes(TextUtils.join(",", codes));
+        XiaomiConnectionDiagnostics.note("workoutTypes count=" + codes.size());
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 .withPreference(XiaomiPreferences.PREF_WORKOUT_TYPES, TextUtils.join(",", codes));
 
@@ -939,6 +942,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
     private void handleWidgetScreens(final XiaomiSystem.WidgetScreens widgetScreens) {
         LOG.debug("Got {} widget screens", widgetScreens.getWidgetScreenCount());
+        XiaomiConnectionDiagnostics.note("widgetScreens count=" + widgetScreens.getWidgetScreenCount());
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 // FIXME we're just persisting the protobuf bytes - probably not a good idea
                 .withPreference(XiaomiPreferences.PREF_WIDGET_SCREENS, GB.hexdump(widgetScreens.toByteArray()));
@@ -948,6 +952,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
     private void handleWidgetParts(final XiaomiSystem.WidgetParts widgetParts) {
         LOG.debug("Got {} widget parts", widgetParts.getWidgetPartCount());
+        XiaomiConnectionDiagnostics.note("widgetParts count=" + widgetParts.getWidgetPartCount());
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 .withPreference(XiaomiPreferences.FEAT_WIDGETS, widgetParts.getWidgetPartCount() > 0)
                 // FIXME we're just persisting the protobuf bytes - probably not a good idea

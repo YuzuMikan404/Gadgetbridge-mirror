@@ -6362,6 +6362,14 @@ The result is the average of all the measurements.</string>
     <string name="device_kind_gym_equipment">Gym equipment</string>
     <string name="device_kind_pulse_oximeter">Pulse oximeter</string>
     <string name="debug_selected_device">Debug device</string>
+    <string name="debug_xiaomi_diagnostics_title">Xiaomi connection diagnostics</string>
+    <string name="debug_xiaomi_share_title">Share diagnostics</string>
+    <string name="debug_xiaomi_share_summary">Masked result only: no address, serial, key or health values</string>
+    <string name="debug_xiaomi_report_title">Recorded connections</string>
+    <string name="debug_xiaomi_clear_title">Clear recorded connections</string>
+    <string name="debug_xiaomi_clear_summary">Deletes stored records. A connection in progress keeps recording, so its record remains.</string>
+    <string name="debug_xiaomi_share_subject">Xiaomi connection diagnostics (masked)</string>
+    <string name="xiaomi_world_clocks_unsupported">World clocks were not sent: some selected cities are not supported yet</string>
     <string name="device_mac_address">MAC address</string>
     <string name="database">Database</string>
     <string name="file_export">Export</string>

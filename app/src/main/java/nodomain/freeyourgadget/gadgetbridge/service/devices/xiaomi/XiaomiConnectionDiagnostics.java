@@ -93,7 +93,10 @@ public final class XiaomiConnectionDiagnostics {
      * there is a single source. Entries marked NOT_SENT are receive-only:
      * their numbers (or, for DND sync, the setting number) rest on proto
      * comments only, so nothing is sent for them; a command the watch sends
-     * on its own is recorded instead.
+     * on its own is recorded instead. Changing a NOT_SENT entry to
+     * EXISTING requires recorded evidence (a spontaneous command from
+     * the watch or a Java-side send path in another device family)
+     * noted in the ledger, and the send-path scan script must pass.
      */
     public static final Capability[] CAPABILITIES = {
             new Capability("Battery", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_BATTERY, Mode.EXISTING),
@@ -158,6 +161,53 @@ public final class XiaomiConnectionDiagnostics {
         public String deviceTag = "";
         public int reauths;
         public String workoutTypes = "";
+        // Three-stage receive accounting and failure counters. Received
+        // counts every command handed to the dispatcher, valid those
+        // that passed parse/subtype/auth/payload/status gates, and
+        // processed those a service handled without failure.
+        public int received;
+        public int valid;
+        public int processed;
+        public int unknown;
+        public int parseFailures;
+        public int decryptFailures;
+        public int unknownChannels;
+        public int duplicates;
+        public int seqGaps;
+        public int forgottenUnacked;
+        public int preAuthDropped;
+        public int badPayloadDropped;
+        public int badStatusDropped;
+        public int heldPreAuthSends;
+        public int notificationsSent;
+        public int ackSent;
+        public int ackReceived;
+        public int firstBurstResponses;
+        public long firstResponseMs = -1;
+        public long singleProbeResponseMs = -1;
+        public String condition = XiaomiRobustnessPolicy.Condition.BASELINE.name();
+        public String events = "";
+        public String timings = "";
+        public String unhandled = "";
+        // Authentication completion time (epoch ms); startMs is when
+        // recording began, which may be before authentication (the
+        // pre-auth pending buffer). Battery timing is measured from
+        // authMs. authCompleted is 0 for a record that ended before
+        // authentication succeeded; such records are shown but do
+        // not count toward the battery verdict.
+        public long authMs;
+        public int authCompleted = 1;
+        public int failed;
+        public int heldExpired;
+        public int windowDropped;
+        public int requestEvents;
+        public int standingChecked;
+        public int standingSeen;
+        public int dataPacketsSent;
+        public String windowDroppedItems = "";
+        /** feat_* preference keys that appeared this session
+         * (settings-UI appearance check; key names only). */
+        public String featKeys = "";
         public final Set<String> requests = new LinkedHashSet<>();
         public final Set<String> responses = new LinkedHashSet<>();
 
@@ -167,7 +217,21 @@ public final class XiaomiConnectionDiagnostics {
                     + sanitize(firmware) + "|" + sanitize(model) + "|" + sanitize(notes) + "|"
                     + String.join(",", requests) + "|" + String.join(",", responses)
                     + "|" + rerequests + "|" + sanitize(deviceTag) + "|" + reauths
-                    + "|" + sanitize(workoutTypes);
+                    + "|" + sanitize(workoutTypes)
+                    + "|" + received + "," + valid + "," + processed + "," + unknown
+                    + "," + parseFailures + "," + decryptFailures + "," + unknownChannels
+                    + "," + duplicates + "," + seqGaps + "," + forgottenUnacked
+                    + "," + preAuthDropped + "," + badPayloadDropped + "," + badStatusDropped
+                    + "," + heldPreAuthSends + "," + notificationsSent
+                    + "," + firstBurstResponses + "," + firstResponseMs
+                    + "," + singleProbeResponseMs + "," + ackSent + "," + ackReceived
+                    + "," + authMs + "," + authCompleted + "," + failed
+                    + "," + heldExpired + "," + windowDropped + "," + requestEvents
+                    + "," + standingChecked + "," + standingSeen + "," + dataPacketsSent
+                    + "|" + sanitize(condition) + "|" + sanitize(events)
+                    + "|" + sanitize(timings) + "|" + sanitize(unhandled)
+                    + "|" + sanitize(windowDroppedItems)
+                    + "|" + sanitize(featKeys);
         }
 
         static Session deserialize(final String line) {
@@ -204,6 +268,46 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 14) {
                     s.workoutTypes = p[14];
                 }
+                if (p.length > 15 && !p[15].isEmpty()) {
+                    final String[] c = p[15].split(",");
+                    final long[] v = new long[c.length];
+                    for (int i = 0; i < c.length; i++) v[i] = Long.parseLong(c[i]);
+                    if (v.length > 0) s.received = (int) v[0];
+                    if (v.length > 1) s.valid = (int) v[1];
+                    if (v.length > 2) s.processed = (int) v[2];
+                    if (v.length > 3) s.unknown = (int) v[3];
+                    if (v.length > 4) s.parseFailures = (int) v[4];
+                    if (v.length > 5) s.decryptFailures = (int) v[5];
+                    if (v.length > 6) s.unknownChannels = (int) v[6];
+                    if (v.length > 7) s.duplicates = (int) v[7];
+                    if (v.length > 8) s.seqGaps = (int) v[8];
+                    if (v.length > 9) s.forgottenUnacked = (int) v[9];
+                    if (v.length > 10) s.preAuthDropped = (int) v[10];
+                    if (v.length > 11) s.badPayloadDropped = (int) v[11];
+                    if (v.length > 12) s.badStatusDropped = (int) v[12];
+                    if (v.length > 13) s.heldPreAuthSends = (int) v[13];
+                    if (v.length > 14) s.notificationsSent = (int) v[14];
+                    if (v.length > 15) s.firstBurstResponses = (int) v[15];
+                    if (v.length > 16) s.firstResponseMs = v[16];
+                    if (v.length > 17) s.singleProbeResponseMs = v[17];
+                    if (v.length > 18) s.ackSent = (int) v[18];
+                    if (v.length > 19) s.ackReceived = (int) v[19];
+                    if (v.length > 20) s.authMs = v[20];
+                    if (v.length > 21) s.authCompleted = (int) v[21];
+                    if (v.length > 22) s.failed = (int) v[22];
+                    if (v.length > 23) s.heldExpired = (int) v[23];
+                    if (v.length > 24) s.windowDropped = (int) v[24];
+                    if (v.length > 25) s.requestEvents = (int) v[25];
+                    if (v.length > 26) s.standingChecked = (int) v[26];
+                    if (v.length > 27) s.standingSeen = (int) v[27];
+                    if (v.length > 28) s.dataPacketsSent = (int) v[28];
+                }
+                if (p.length > 16) s.condition = p[16];
+                if (p.length > 17) s.events = p[17];
+                if (p.length > 18) s.timings = p[18];
+                if (p.length > 19) s.unhandled = p[19];
+                if (p.length > 20) s.windowDroppedItems = p[20];
+                if (p.length > 21) s.featKeys = p[21];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -212,10 +316,112 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     private static Session current;
+    /**
+     * Pre-authentication recording buffer. Recording starts when a
+     * connection attempt begins, not when authentication succeeds:
+     * pre-auth drops, held sends, parse/decrypt failures,
+     * re-authentication triggers and link loss before authentication
+     * are recorded here and handed over to the session on
+     * authentication success, or stored as their own record if the
+     * attempt ends (disconnect / auth failure) first.
+     */
+    private static Session pending;
     private static List<Session> cachedSessions;
     private static String pendingAuth = "";
     private static int pendingTxWin = -1;
     private static int pendingTxWarnings;
+    private static long lastPersistMs;
+
+    /** The session recording goes to: the authenticated session, or
+     * the pre-auth pending buffer (created on first use). */
+    private static synchronized Session targetLocked() {
+        if (current != null) {
+            return current;
+        }
+        if (pending == null) {
+            pending = new Session();
+            pending.startMs = System.currentTimeMillis();
+            pending.authCompleted = 0;
+            pending.condition = condition().name();
+        }
+        return pending;
+    }
+
+    /** Called when a connection attempt begins, so pre-auth
+     * recording has a start time even if nothing else happens. */
+    public static synchronized void onConnectionAttempt() {
+        if (current != null) {
+            return;
+        }
+        // A stale buffer left by stray recording after a disconnect
+        // (no pre-auth activity, older than a minute) is not this
+        // attempt's record.
+        if (pending != null && !hasPreAuthActivity(pending)
+                && System.currentTimeMillis() - pending.startMs > 60_000L) {
+            pending = null;
+        }
+        targetLocked();
+    }
+
+    /** Whether a pending buffer holds evidence worth storing as a
+     * record of its own. A lone event (for example keys cleared on
+     * dispose after a disconnect) is not a connection attempt. */
+    static boolean hasPreAuthActivity(final Session s) {
+        return s != null && (s.received > 0 || s.parseFailures > 0
+                || s.decryptFailures > 0 || s.unknownChannels > 0
+                || s.preAuthDropped > 0 || s.ackSent > 0 || s.ackReceived > 0
+                || !s.auth.isEmpty() || s.txWin >= 0);
+    }
+
+    /** Fold a pending buffer into an existing session (re-auth). */
+    static void absorb(final Session dst, final Session src) {
+        dst.received += src.received;
+        dst.valid += src.valid;
+        dst.processed += src.processed;
+        dst.unknown += src.unknown;
+        dst.parseFailures += src.parseFailures;
+        dst.decryptFailures += src.decryptFailures;
+        dst.unknownChannels += src.unknownChannels;
+        dst.duplicates += src.duplicates;
+        dst.seqGaps += src.seqGaps;
+        dst.forgottenUnacked += src.forgottenUnacked;
+        dst.preAuthDropped += src.preAuthDropped;
+        dst.badPayloadDropped += src.badPayloadDropped;
+        dst.badStatusDropped += src.badStatusDropped;
+        dst.heldPreAuthSends += src.heldPreAuthSends;
+        dst.heldExpired += src.heldExpired;
+        dst.windowDropped += src.windowDropped;
+        dst.failed += src.failed;
+        dst.notificationsSent += src.notificationsSent;
+        dst.ackSent += src.ackSent;
+        dst.ackReceived += src.ackReceived;
+        dst.txWindowWarnings += src.txWindowWarnings;
+        dst.requests.addAll(src.requests);
+        dst.responses.addAll(src.responses);
+        if (!src.events.isEmpty()) {
+            dst.events = dst.events.isEmpty() ? src.events
+                    : dst.events + "; " + src.events;
+        }
+        if (!src.notes.isEmpty() && !dst.notes.contains(src.notes)) {
+            dst.notes = dst.notes.isEmpty() ? src.notes : dst.notes + "; " + src.notes;
+        }
+    }
+
+    static synchronized void resetForTest() {
+        current = null;
+        pending = null;
+        cachedSessions = null;
+        pendingAuth = "";
+        pendingTxWin = -1;
+        pendingTxWarnings = 0;
+        lastPersistMs = 0;
+        activeCondition = null;
+        activeRepliesTest = null;
+        try {
+            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+        } catch (final Exception ignored) {
+        }
+    }
 
     private XiaomiConnectionDiagnostics() {
     }
@@ -230,6 +436,187 @@ public final class XiaomiConnectionDiagnostics {
     private static SharedPreferences prefs() {
         final Context context = GBApplication.getContext();
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private static final String PREF_CONDITION = "ab_condition";
+
+    /** Selected A/B condition; BASELINE unless changed on the debug screen. */
+    public static XiaomiRobustnessPolicy.Condition condition() {
+        try {
+            return XiaomiRobustnessPolicy.Condition.fromName(
+                    prefs().getString(PREF_CONDITION, ""));
+        } catch (final Exception e) {
+            return XiaomiRobustnessPolicy.Condition.BASELINE;
+        }
+    }
+
+    public static void setCondition(final XiaomiRobustnessPolicy.Condition condition) {
+        prefs().edit().putString(PREF_CONDITION, condition.name()).apply();
+    }
+
+    /** Condition of the connection in progress. The stored
+     * selection is one-shot (reset to BASELINE when consumed), so
+     * behaviour during the connection must read this, not the
+     * stored selection: otherwise NO_WINDOW / NO_RETRY would stop
+     * applying the moment authentication succeeds. */
+    private static XiaomiRobustnessPolicy.Condition activeCondition;
+
+    public static synchronized XiaomiRobustnessPolicy.Condition effectiveCondition() {
+        return activeCondition != null ? activeCondition : condition();
+    }
+
+    private static final String PREF_REPLIES_TEST = "replies_allowed_test";
+
+    /**
+     * repliesAllowed experiment state for the connection in
+     * progress, or null when no connection has consumed the
+     * stored arming yet. The experiment is one connection only:
+     * turning it on while connected applies to that connection,
+     * turning it on while disconnected arms the next connection
+     * only. Either way it turns itself off when that connection
+     * ends (including an attempt that ends before
+     * authentication) and never carries into a later connection.
+     */
+    private static Boolean activeRepliesTest;
+
+    private static boolean storedRepliesTest() {
+        try {
+            return prefs().getBoolean(PREF_REPLIES_TEST, false);
+        } catch (final Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the experiment switch shows as on: armed for the
+     * next connection, or active for the connection in
+     * progress. Off by default, set only from the debug screen,
+     * never automatic. When active, app notifications that
+     * contain no phone number are sent with repliesAllowed
+     * while no call is in progress, to measure whether the
+     * watch offers and returns a canned reply for app
+     * notifications. A returned reply is recorded by length
+     * only and never acted on, whatever shape its destination
+     * has; the only SMS path is a canned reply to a ringing
+     * incoming call whose number matches.
+     */
+    public static synchronized boolean repliesAllowedTest() {
+        return activeRepliesTest != null ? activeRepliesTest
+                : storedRepliesTest();
+    }
+
+    /** Whether the experiment is active for this connection.
+     * An arming stored while disconnected is not active until
+     * that next connection authenticates. */
+    public static synchronized boolean repliesAllowedTestForCurrentConnection() {
+        return activeRepliesTest != null && activeRepliesTest;
+    }
+
+    public static synchronized void setRepliesAllowedTest(final boolean enabled) {
+        if (!enabled) {
+            activeRepliesTest = null;
+            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+            return;
+        }
+        if (current != null) {
+            // Connected: this connection is the one connection.
+            // (An attempt still before authentication takes the
+            // arming below and consumes it when it authenticates.)
+            activeRepliesTest = Boolean.TRUE;
+            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+        } else {
+            // Disconnected: arm the next connection only. The
+            // stored arming is consumed when it authenticates.
+            activeRepliesTest = null;
+            prefs().edit().putBoolean(PREF_REPLIES_TEST, true).apply();
+        }
+    }
+
+    /** Consume any stored arming into the connection that just
+     * authenticated; the stored switch returns to off so a
+     * later connection starts with the experiment off. */
+    private static void consumeRepliesTestLocked() {
+        if (activeRepliesTest == null) {
+            activeRepliesTest = storedRepliesTest();
+        }
+        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+    }
+
+    // Manual records: alternatives for features with no evidenced
+    // watch protocol path (blood pressure, cycle, travel time,
+    // workout memo). Entered by hand on the debug screen, stored
+    // only in private preferences on this phone, shown only on
+    // that screen, never included in the shared masked report,
+    // and deleted together with the diagnostics records.
+    public static final String MANUAL_BLOOD_PRESSURE = "manual_blood_pressure";
+    public static final String MANUAL_CYCLE_START = "manual_cycle_start";
+    public static final String MANUAL_TRAVEL_MINUTES = "manual_travel_minutes";
+    public static final String MANUAL_WORKOUT_MEMO = "manual_workout_memo";
+    private static final String[] MANUAL_KEYS = {
+            MANUAL_BLOOD_PRESSURE, MANUAL_CYCLE_START,
+            MANUAL_TRAVEL_MINUTES, MANUAL_WORKOUT_MEMO};
+
+    public static String manualRecord(final String key) {
+        try {
+            final String value = prefs().getString(key, "");
+            return value == null ? "" : value;
+        } catch (final Exception e) {
+            return "";
+        }
+    }
+
+    public static void setManualRecord(final String key, final String value) {
+        prefs().edit().putString(key, value == null ? "" : value.trim()).apply();
+    }
+
+    /** Screen-only manual-record display; never part of report(). */
+    public static String manualRecordsDisplay() {
+        final StringBuilder sb = new StringBuilder();
+        sb.append("\nManual records (this phone only, not shared)\n");
+        sb.append("  blood pressure: ").append(displayOrUnset(MANUAL_BLOOD_PRESSURE)).append('\n');
+        sb.append("  cycle start: ").append(displayOrUnset(MANUAL_CYCLE_START)).append('\n');
+        sb.append("  travel minutes: ").append(displayOrUnset(MANUAL_TRAVEL_MINUTES)).append('\n');
+        sb.append("  workout memo: ").append(displayOrUnset(MANUAL_WORKOUT_MEMO)).append('\n');
+        return sb.toString();
+    }
+
+    private static String displayOrUnset(final String key) {
+        final String value = manualRecord(key);
+        return value.isEmpty() ? "(not entered)" : value;
+    }
+
+    // Screen-only observations that may identify configured
+    // content (world-clock codes) or carry a health-derived value
+    // (standing hours): memory only, never persisted or shared.
+    private static volatile String worldClockCodesObservation = "";
+    private static volatile String standingObservation = "";
+
+    public static void onWorldClockCodesObservation(final String codes) {
+        worldClockCodesObservation = codes == null ? "" : codes;
+    }
+
+    public static String worldClockCodesObservation() {
+        return worldClockCodesObservation;
+    }
+
+    public static void onStandingObservation(final String observation) {
+        standingObservation = observation == null ? "" : observation;
+    }
+
+    public static String standingObservation() {
+        return standingObservation;
+    }
+
+    /** Settings-UI appearance: record the feat_* key name. */
+    public static synchronized void onFeatAppeared(final String key) {
+        final Session target = targetLocked();
+        final String clean = sanitize(key);
+        if (clean.isEmpty() || target.featKeys.contains(clean)) {
+            return;
+        }
+        target.featKeys = target.featKeys.isEmpty() ? clean
+                : target.featKeys + "," + clean;
+        event("settings-ui appeared " + clean);
     }
 
     public static synchronized List<Session> sessions() {
@@ -252,10 +639,23 @@ public final class XiaomiConnectionDiagnostics {
         return cachedSessions;
     }
 
+    /** Persist at most every 2 s for counter/event updates; the
+     * in-memory session is what the report reads, and connection
+     * start/end persist immediately, so throttling only bounds
+     * preference writes on packet-heavy connections. */
     private static synchronized void persistLocked() {
+        final long now = System.currentTimeMillis();
+        if (now - lastPersistMs < 2_000L) {
+            return;
+        }
+        persistForceLocked();
+    }
+
+    private static synchronized void persistForceLocked() {
         if (current == null) {
             return;
         }
+        lastPersistMs = System.currentTimeMillis();
         final List<Session> all = loadLocked();
         // Replace the entry for this connection, or append it.
         boolean replaced = false;
@@ -286,16 +686,18 @@ public final class XiaomiConnectionDiagnostics {
 
     public static synchronized void onAuthStatus(final String auth) {
         pendingAuth = sanitize(auth);
-        if (current != null && !pendingAuth.equals(current.auth)) {
-            current.auth = pendingAuth;
+        final Session target = targetLocked();
+        if (!pendingAuth.equals(target.auth)) {
+            target.auth = pendingAuth;
             persistLocked();
         }
     }
 
     public static synchronized void onSessionConfig(final int txWin) {
         pendingTxWin = txWin;
-        if (current != null && current.txWin != txWin) {
-            current.txWin = txWin;
+        final Session target = targetLocked();
+        if (target.txWin != txWin) {
+            target.txWin = txWin;
             persistLocked();
         }
     }
@@ -306,6 +708,7 @@ public final class XiaomiConnectionDiagnostics {
             persistLocked();
         } else {
             pendingTxWarnings++;
+            targetLocked().txWindowWarnings++;
         }
     }
 
@@ -358,8 +761,17 @@ public final class XiaomiConnectionDiagnostics {
                 && current.deviceTag.equals(deviceTag);
     }
 
-    /** Called when authentication succeeds and initialization is about to run. */
-    public static synchronized void onConnected(final String deviceAddress) {
+    /**
+     * Called when authentication succeeds and initialization is
+     * about to run. Adopts the pre-auth pending buffer as the
+     * session, so counters and events from before authentication
+     * are part of the same record.
+     *
+     * @return true for a new connection record, false when this
+     *         authentication merged into the current record
+     *         (re-authentication without a disconnect)
+     */
+    public static synchronized boolean onConnected(final String deviceAddress) {
         final long now = System.currentTimeMillis();
         final String deviceTag = deviceTagLocked(deviceAddress);
         if (shouldMergeReauth(current, now, deviceTag)) {
@@ -371,26 +783,65 @@ public final class XiaomiConnectionDiagnostics {
             if (pendingTxWin >= 0) {
                 current.txWin = pendingTxWin;
             }
-            current.txWindowWarnings += pendingTxWarnings;
+            if (pending != null) {
+                absorb(current, pending);
+                pending = null;
+            }
             pendingTxWarnings = 0;
-            persistLocked();
-            return;
+            if (activeCondition == null) {
+                activeCondition = condition();
+            }
+            consumeRepliesTestLocked();
+            persistForceLocked();
+            return false;
         }
-        current = new Session();
-        current.startMs = now;
-        current.auth = pendingAuth;
-        current.txWin = pendingTxWin;
-        current.txWindowWarnings = pendingTxWarnings;
+        current = pending != null ? pending : new Session();
+        pending = null;
+        current.condition = condition().name();
+        if (current.startMs <= 0) {
+            current.startMs = now;
+        }
+        current.authMs = now;
+        current.authCompleted = 1;
+        if (!pendingAuth.isEmpty()) {
+            current.auth = pendingAuth;
+        }
+        if (pendingTxWin >= 0) {
+            current.txWin = pendingTxWin;
+        }
         current.deviceTag = deviceTag;
         pendingTxWarnings = 0;
-        persistLocked();
+        activeCondition = condition();
+        consumeRepliesTestLocked();
+        persistForceLocked();
+        return true;
     }
 
     public static synchronized void onDisconnected() {
         // The realtime observation belongs to this connection only.
         clearRealtimeObservation();
+        worldClockCodesObservation = "";
+        standingObservation = "";
+        if (current == null && hasPreAuthActivity(pending)) {
+            // The attempt ended before authentication (auth failure
+            // or link loss): store the pre-auth record instead of
+            // losing the counters and trigger events.
+            current = pending;
+            if (!pendingAuth.isEmpty()) {
+                current.auth = pendingAuth;
+            }
+            if (pendingTxWin >= 0) {
+                current.txWin = pendingTxWin;
+            }
+        }
+        pending = null;
+        activeCondition = null;
+        // One connection only: the experiment ends with this
+        // connection (or attempt) and does not stay on.
+        activeRepliesTest = null;
+        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
         // Keep the finished session visible until the next connection.
-        persistLocked();
+        persistForceLocked();
         current = null;
         pendingAuth = "";
         pendingTxWin = -1;
@@ -398,13 +849,18 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     public static synchronized void onRequest(final int type, final int subtype) {
-        if (current == null || !isTracked(type, subtype)) {
+        if (!isTracked(type, subtype)) {
             return;
         }
-        boolean changed = current.requests.add(type + ":" + subtype);
+        final Session target = targetLocked();
+        // Distinct request kinds and total request events are both
+        // kept: findings must not mix re-sends into the distinct
+        // count, nor hide them.
+        target.requestEvents++;
+        boolean changed = target.requests.add(type + ":" + subtype);
         if (type == XiaomiSystemService.COMMAND_TYPE
-                && subtype == XiaomiSystemService.CMD_BATTERY && current.batteryMs < 0) {
-            current.batteryAttempts++;
+                && subtype == XiaomiSystemService.CMD_BATTERY && target.batteryMs < 0) {
+            target.batteryAttempts++;
             changed = true;
         }
         if (changed) {
@@ -413,12 +869,12 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     public static synchronized void onResponse(final int type, final int subtype) {
-        if (current == null || !isTracked(type, subtype)) {
+        if (!isTracked(type, subtype)) {
             return;
         }
         // A received command may also be one the watch sent on its own;
         // "responded" in the report means received, not necessarily a reply.
-        if (current.responses.add(type + ":" + subtype)) {
+        if (targetLocked().responses.add(type + ":" + subtype)) {
             persistLocked();
         }
     }
@@ -428,24 +884,21 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     public static synchronized void onRerequest() {
-        if (current != null) {
-            current.rerequests++;
-            persistLocked();
-        }
+        targetLocked().rerequests++;
+        persistLocked();
     }
 
     public static synchronized void onBatteryLevel() {
         if (current == null || current.batteryMs >= 0) {
             return;
         }
-        current.batteryMs = System.currentTimeMillis() - current.startMs;
+        final long from = current.authMs > 0 ? current.authMs : current.startMs;
+        current.batteryMs = System.currentTimeMillis() - from;
         persistLocked();
     }
 
     public static synchronized void onDeviceInfo(final String firmware, final String model) {
-        if (current == null) {
-            return;
-        }
+        final Session current = targetLocked();
         final String cleanFirmware = sanitize(firmware);
         final String cleanModel = sanitize(model);
         if (cleanFirmware.equals(current.firmware) && cleanModel.equals(current.model)) {
@@ -459,9 +912,7 @@ public final class XiaomiConnectionDiagnostics {
     /** Workout type codes reported by the watch (codes only, no personal
      * data), shown read-only in the report. */
     public static synchronized void onWorkoutTypes(final String codes) {
-        if (current == null) {
-            return;
-        }
+        final Session current = targetLocked();
         final String clean = sanitize(codes);
         if (clean.equals(current.workoutTypes)) {
             return;
@@ -497,9 +948,7 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     public static synchronized void note(final String note) {
-        if (current == null) {
-            return;
-        }
+        final Session current = targetLocked();
         final String clean = sanitize(note);
         if (clean.isEmpty() || current.notes.contains(clean)) {
             return;
@@ -511,16 +960,318 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
+    // --- Three-stage counters, events and peripheral recording --------
+    // Events carry only relative times, command numbers and counts:
+    // no notification content, health values or identifiers.
+
+    /**
+     * Append an event, or bump its repeat count and last time if
+     * the same event was already recorded. De-duplication must not
+     * erase how many times something happened (for example window
+     * drops): entries read "+123ms text (x3, last +456ms)".
+     */
+    static String appendEvent(final String events, final long relMs, final String what) {
+        final String clean = sanitize(what);
+        if (clean.isEmpty()) {
+            return events;
+        }
+        final String[] entries = events.isEmpty() ? new String[0] : events.split("; ");
+        for (int i = 0; i < entries.length; i++) {
+            final String entry = entries[i];
+            final int msEnd = entry.indexOf("ms ");
+            if (msEnd < 0) {
+                continue;
+            }
+            String text = entry.substring(msEnd + 3);
+            int count = 1;
+            final int repeatAt = text.lastIndexOf(" (x");
+            if (repeatAt >= 0 && text.endsWith("ms)")) {
+                try {
+                    count = Integer.parseInt(
+                            text.substring(repeatAt + 3, text.indexOf(',', repeatAt)));
+                    text = text.substring(0, repeatAt);
+                } catch (final NumberFormatException e) {
+                    // Not a repeat suffix; treat the whole text as the event.
+                }
+            }
+            if (text.equals(clean)) {
+                entries[i] = entry.substring(0, msEnd + 3) + clean
+                        + " (x" + (count + 1) + ", last +" + relMs + "ms)";
+                return String.join("; ", entries);
+            }
+        }
+        final String entry = "+" + relMs + "ms " + clean;
+        String joined = events.isEmpty() ? entry : events + "; " + entry;
+        // Keep the newest events, bounded so persistence stays cheap.
+        while (joined.length() > 1400) {
+            final int cut = joined.indexOf("; ");
+            if (cut < 0) break;
+            joined = joined.substring(cut + 2);
+        }
+        return joined;
+    }
+
+    /** First response time per capability, with repeat count and
+     * last time: "2:2+3100" then "2:2+3100..5200x3". */
+    static String appendTiming(final String timings, final int type,
+                               final int subtype, final long relMs) {
+        final String key = type + ":" + subtype + "+";
+        final String[] entries = timings.isEmpty() ? new String[0] : timings.split(",");
+        for (int i = 0; i < entries.length; i++) {
+            if (entries[i].startsWith(key)) {
+                final String rest = entries[i].substring(key.length());
+                final int dots = rest.indexOf("..");
+                final String first = dots >= 0 ? rest.substring(0, dots) : rest;
+                int count = 1;
+                final int xAt = rest.lastIndexOf('x');
+                if (dots >= 0 && xAt > dots) {
+                    try {
+                        count = Integer.parseInt(rest.substring(xAt + 1));
+                    } catch (final NumberFormatException e) {
+                        count = 1;
+                    }
+                }
+                entries[i] = key + first + ".." + relMs + "x" + (count + 1);
+                return String.join(",", entries);
+            }
+        }
+        if (timings.length() >= 600) {
+            return timings;
+        }
+        final String entry = key + relMs;
+        return timings.isEmpty() ? entry : timings + "," + entry;
+    }
+
+    public static synchronized void event(final String what) {
+        final Session target = targetLocked();
+        target.events = appendEvent(target.events,
+                System.currentTimeMillis() - target.startMs, what);
+        persistLocked();
+    }
+
+    /** Three-stage accounting, definitions fixed so the counts
+     * reconcile: received = every command handed to the dispatcher
+     * (authentication commands included); valid = passed parse,
+     * subtype, pre-auth, payload and status gates and reached a
+     * known service; processed = handled without failure.
+     * Packet-level counters (duplicates, decrypt failures, unknown
+     * channels) never reach the dispatcher and are separate. */
+    public static synchronized void onReceived() {
+        targetLocked().received++;
+    }
+
+    public static synchronized void onValid() {
+        targetLocked().valid++;
+    }
+
+    public static synchronized void onProcessed(final XiaomiRobustnessPolicy.HandleResult result,
+                                                final int type, final int subtype) {
+        final Session current = targetLocked();
+        switch (result) {
+            case HANDLED:
+                current.processed++;
+                break;
+            case UNKNOWN_TYPE:
+            case UNKNOWN_SUBTYPE:
+                current.unknown++;
+                recordUnhandledLocked(type, subtype);
+                break;
+            case DROPPED_PRE_AUTH:
+                current.preAuthDropped++;
+                break;
+            case DROPPED_BAD_PAYLOAD:
+            case DROPPED_NO_SUBTYPE:
+                current.badPayloadDropped++;
+                break;
+            case DROPPED_BAD_STATUS:
+                current.badStatusDropped++;
+                break;
+            case DROPPED_DUPLICATE:
+                current.duplicates++;
+                break;
+            case FAILED:
+                current.failed++;
+                break;
+            default:
+                break;
+        }
+        persistLocked();
+    }
+
+    private static void recordUnhandledLocked(final int type, final int subtype) {
+        final Session target = targetLocked();
+        final String key = type + ":" + subtype;
+        if (!target.unhandled.contains(key) && target.unhandled.length() < 300) {
+            target.unhandled = target.unhandled.isEmpty() ? key
+                    : target.unhandled + "," + key;
+        }
+    }
+
+    public static synchronized void onParseFailure() {
+        targetLocked().parseFailures++;
+        persistLocked();
+    }
+
+    public static synchronized void onDecryptFailure() {
+        targetLocked().decryptFailures++;
+        persistLocked();
+    }
+
+    public static synchronized void onUnknownChannel() {
+        targetLocked().unknownChannels++;
+        persistLocked();
+    }
+
+    public static synchronized void onSeqGap() {
+        targetLocked().seqGaps++;
+        persistLocked();
+    }
+
+    public static synchronized void onForgottenUnacked(final int count) {
+        if (count > 0) {
+            targetLocked().forgottenUnacked += count;
+            persistLocked();
+        }
+    }
+
+    public static synchronized void onHeldPreAuthSend() {
+        targetLocked().heldPreAuthSends++;
+        persistLocked();
+    }
+
+    /** Held sends that expired before authentication completed. */
+    public static synchronized void onHeldExpired(final int count) {
+        if (count > 0) {
+            targetLocked().heldExpired += count;
+            event("held sends expired count=" + count);
+        }
+    }
+
+    /**
+     * A packet dropped because the send window stayed full
+     * (fail-closed), recorded per capability item so the report
+     * can tell a window drop from a watch that did not answer.
+     * The item stays in the staggered re-request set (battery has
+     * its own retry; canned messages need a payload and are not
+     * re-requested automatically).
+     */
+    public static synchronized void onWindowDropped(final int type, final int subtype) {
+        final Session target = targetLocked();
+        target.windowDropped++;
+        target.txWindowWarnings++;
+        final String key = type + ":" + subtype;
+        final String[] entries = target.windowDroppedItems.isEmpty()
+                ? new String[0] : target.windowDroppedItems.split(",");
+        boolean found = false;
+        for (int i = 0; i < entries.length; i++) {
+            if (entries[i].startsWith(key + "x")) {
+                int count = 1;
+                try {
+                    count = Integer.parseInt(entries[i].substring(key.length() + 1));
+                } catch (final NumberFormatException e) {
+                    count = 1;
+                }
+                entries[i] = key + "x" + (count + 1);
+                found = true;
+            }
+        }
+        target.windowDroppedItems = found ? String.join(",", entries)
+                : (target.windowDroppedItems.isEmpty() ? key + "x1"
+                        : target.windowDroppedItems + "," + key + "x1");
+        event("window full, packet dropped fail-closed " + key);
+    }
+
+    /** Data-channel packets are outside window pacing and remain
+     * unlimited: a known limit, kept visible by counting them so
+     * the report shows the unpaced volume instead of hiding it.
+     * Pacing them needs evidence that it does not conflict with
+     * the upload path's own acknowledgement scheme. */
+    public static synchronized void onDataPacketSent() {
+        targetLocked().dataPacketsSent++;
+    }
+
+    /** Standing-data presence per checked daily summary (presence
+     * only, never the value). */
+    public static synchronized void onStandingChecked(final boolean present) {
+        final Session target = targetLocked();
+        target.standingChecked++;
+        if (present) {
+            target.standingSeen = 1;
+        }
+        persistLocked();
+    }
+
+    /** Notification arrival/send: count and time only, never content. */
+    /** Ack timing: first ack time in events, counts thereafter, so
+     * recording does not persist on every packet. */
+    public static synchronized void onAck(final boolean sent) {
+        final Session current = targetLocked();
+        if (sent) {
+            if (current.ackSent == 0) {
+                event("first ack sent");
+            }
+            current.ackSent++;
+        } else {
+            if (current.ackReceived == 0) {
+                event("first ack received");
+            }
+            current.ackReceived++;
+        }
+    }
+
+    public static synchronized void onNotificationSent() {
+        targetLocked().notificationsSent++;
+        persistLocked();
+    }
+
+    /** First-burst timing for capability responses, relative to
+     * authentication success. Whether a response is first-burst is
+     * decided by the caller with the condition-aware window. */
+    public static synchronized void onCapabilityTiming(final int type, final int subtype,
+                                                       final boolean firstBurst) {
+        final Session current = targetLocked();
+        final long from = current.authMs > 0 ? current.authMs : current.startMs;
+        final long rel = System.currentTimeMillis() - from;
+        if (current.firstResponseMs < 0) {
+            current.firstResponseMs = rel;
+        }
+        if (firstBurst) {
+            current.firstBurstResponses++;
+        }
+        current.timings = appendTiming(current.timings, type, subtype, rel);
+        persistLocked();
+    }
+
+    /** Probe answer elapsed time, measured from probe send. */
+    public static synchronized void onSingleProbeResponse(final long elapsedMs) {
+        final Session current = targetLocked();
+        if (current.singleProbeResponseMs < 0) {
+            current.singleProbeResponseMs = elapsedMs;
+            persistLocked();
+        }
+    }
+
     /**
      * Deletes stored records only. A connection in progress keeps recording
      * as the sole remaining session, so clearing during a connection does
      * not stop recording or make answered capabilities look unanswered.
      */
     public static synchronized void clear() {
+        // Clearing also turns the repliesAllowed experiment off.
+        activeRepliesTest = null;
+        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
         clearRealtimeObservation();
+        worldClockCodesObservation = "";
+        standingObservation = "";
+        final SharedPreferences.Editor editor = prefs().edit();
+        for (final String key : MANUAL_KEYS) {
+            editor.remove(key);
+        }
+        editor.apply();
         cachedSessions = new ArrayList<>();
-        if (current != null) {
-            cachedSessions.add(current);
+        final Session inProgress = current != null ? current : pending;
+        if (inProgress != null) {
+            cachedSessions.add(inProgress);
             writeLocked(cachedSessions);
         } else {
             prefs().edit().remove(PREF_SESSIONS).apply();
@@ -560,6 +1311,12 @@ public final class XiaomiConnectionDiagnostics {
     static List<Session> verdictSessions(final List<Session> all) {
         final List<Session> eligible = new ArrayList<>();
         for (int i = 0; i < all.size(); i++) {
+            // A record that ended before authentication never had a
+            // chance to answer the battery request; it is shown in
+            // the report but excluded from the battery verdict.
+            if (all.get(i).authCompleted == 0) {
+                continue;
+            }
             if (!isSuperseded(all, i)) {
                 eligible.add(all.get(i));
             }
@@ -602,6 +1359,13 @@ public final class XiaomiConnectionDiagnostics {
         for (int i = all.size() - 1; i >= 0; i--) {
             final Session s = all.get(i);
             sb.append("\n#").append(i + 1).append(' ').append(fmt.format(new Date(s.startMs))).append('\n');
+            if (s.authCompleted == 0) {
+                sb.append("  authentication did not complete (pre-auth record;"
+                        + " excluded from the battery verdict)\n");
+            } else if (s.authMs > s.startMs) {
+                sb.append("  authenticated ").append(s.authMs - s.startMs)
+                        .append(" ms after recording started\n");
+            }
             sb.append("  ").append(batterySummary(s));
             if (isSuperseded(all, i)) {
                 sb.append(" (superseded by a new connection within 60 s; excluded from the verdict)");
@@ -626,6 +1390,117 @@ public final class XiaomiConnectionDiagnostics {
             sb.append("\nWorkout types reported by the watch (codes, read-only)\n  ")
                     .append(latest.workoutTypes).append('\n');
         }
+        sb.append("\nCounters (latest connection)\n");
+        sb.append("  condition=").append(latest.condition)
+                .append(", received=").append(latest.received)
+                .append(", valid=").append(latest.valid)
+                .append(", processed=").append(latest.processed)
+                .append(", unknown=").append(latest.unknown)
+                .append(", parseFailures=").append(latest.parseFailures)
+                .append(", decryptFailures=").append(latest.decryptFailures)
+                .append(", unknownChannels=").append(latest.unknownChannels)
+                .append(", duplicates=").append(latest.duplicates)
+                .append(", seqGaps=").append(latest.seqGaps)
+                .append(", forgottenUnacked=").append(latest.forgottenUnacked)
+                .append(", preAuthDropped=").append(latest.preAuthDropped)
+                .append(", badPayloadDropped=").append(latest.badPayloadDropped)
+                .append(", badStatusDropped=").append(latest.badStatusDropped)
+                .append(", heldPreAuthSends=").append(latest.heldPreAuthSends)
+.append(", notificationsSent=").append(latest.notificationsSent)
+                .append(", ackSent=").append(latest.ackSent)
+                .append(", ackReceived=").append(latest.ackReceived)
+                .append(", failed=").append(latest.failed)
+                .append(", heldExpired=").append(latest.heldExpired)
+                .append(", windowDropped=").append(latest.windowDropped)
+                .append(", requestEvents=").append(latest.requestEvents)
+                .append(", dataPacketsSent=").append(latest.dataPacketsSent)
+                .append('\n');
+        if (!latest.windowDroppedItems.isEmpty()) {
+            sb.append("  window-dropped items (type:subtype x count): ")
+                    .append(latest.windowDroppedItems).append('\n');
+        }
+        if (!latest.unhandled.isEmpty()) {
+            sb.append("  unhandled commands: ").append(latest.unhandled).append('\n');
+        }
+        if (!latest.timings.isEmpty()) {
+            sb.append("  capability response times (type:subtype+ms): ")
+                    .append(latest.timings).append('\n');
+        }
+        if (!latest.events.isEmpty()) {
+            sb.append("  events: ").append(latest.events).append('\n');
+        }
+        sb.append("\nFindings (latest connection)\n");
+        final XiaomiRobustnessPolicy.Evidence evidence = new XiaomiRobustnessPolicy.Evidence();
+        evidence.capabilityRequests = latest.requests.size();
+        evidence.capabilityResponses = latest.responses.size();
+        evidence.firstBurstResponses = latest.firstBurstResponses;
+        evidence.batteryAttempts = latest.batteryAttempts;
+        evidence.batteryMs = latest.batteryMs;
+        evidence.txWindowWarnings = latest.txWindowWarnings;
+        evidence.parseFailures = latest.parseFailures;
+        evidence.decryptFailures = latest.decryptFailures;
+        evidence.unknownCommands = latest.unknown;
+        evidence.unknownChannels = latest.unknownChannels;
+        evidence.duplicates = latest.duplicates;
+        evidence.seqGaps = latest.seqGaps;
+        evidence.preAuthDropped = latest.preAuthDropped;
+        evidence.windowDropped = latest.windowDropped;
+        evidence.capabilityRequestEvents = latest.requestEvents;
+        evidence.received = latest.received;
+        evidence.processed = latest.processed;
+        evidence.reauths = latest.reauths;
+        evidence.authStatusAbsent =
+                XiaomiRobustnessPolicy.authStatusAbsent(latest.auth);
+        evidence.standingFilesChecked = latest.standingChecked;
+        evidence.standingDataChecked = latest.standingChecked > 0
+                || latest.notes.contains("standingData");
+        evidence.standingDataSeen = latest.standingSeen > 0
+                || latest.notes.contains("standingData present=true");
+        evidence.notSentReceived = latest.responses.contains(
+                XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_MISC_SETTING_GET)
+                || latest.responses.contains(
+                XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_RAISE_TO_WAKE_GET)
+                || latest.responses.contains(
+                XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET);
+        evidence.heartRateAdoptedRecorded = !realtimeObservation().isEmpty()
+                || latest.notes.contains("heartRateAdopted");
+        evidence.firstResponseMs = latest.firstResponseMs;
+        evidence.singleProbeResponseMs = latest.singleProbeResponseMs;
+        evidence.condition = latest.condition;
+        evidence.rerequests = latest.rerequests;
+        for (final String finding : XiaomiRobustnessPolicy.findings(evidence)) {
+            sb.append("  ").append(finding).append('\n');
+        }
+        sb.append("\nSettings UI and notification checks (latest connection)\n");
+        sb.append("  feat keys appeared: ")
+                .append(latest.featKeys.isEmpty() ? "(none recorded)" : latest.featKeys)
+                .append('\n');
+        sb.append("  repliesAllowed experiment: ")
+                .append(repliesAllowedTest() ? "ON for one connection only"
+                        + " (app notifications without a phone number, never"
+                        + " during an incoming, outgoing or answered call;"
+                        + " a returned reply is recorded by length only and"
+                        + " never sent, whatever its destination shape)"
+                        : "OFF")
+                .append('\n');
+        sb.append("\nNext checks (one watch-side operation each; nothing is sent"
+                + " for receive-only items)\n");
+        sb.append("  raise to wake / DND sync / simple widgets: change the setting"
+                + " once on the watch, then reopen this screen; a spontaneous"
+                + " command is recorded above and is the evidence needed before"
+                + " any request may be sent.\n");
+        sb.append("  world clocks: add a clock on the watch; its code is shown on"
+                + " this screen only (not shared) so the code mapping can be"
+                + " evidenced city by city. Unmapped cities are never guessed.\n");
+        sb.append("  blood pressure / cycle / travel time / workout memo: no"
+                + " evidenced watch path yet; manual records on this screen are"
+                + " the alternative, and a blood-pressure sample from the watch"
+                + " is recorded by type and length only.\n");
+        sb.append("  phone alarm: the next phone alarm is shown on this screen"
+                + " only; watch alarms are counted above. Nothing is overwritten"
+                + " on the watch.\n");
+        sb.append("  companion pairing: association count is shown on this screen"
+                + " only; pair from the device list if the warning is shown.\n");
         sb.append("\nCapability responses (latest connection)\n");
         sb.append("  responded = a command with that number was received; it may")
                 .append(" have been sent by the watch on its own, not only as a reply.\n");
@@ -636,6 +1511,19 @@ public final class XiaomiConnectionDiagnostics {
                 state = "responded";
             } else if (cap.mode == Mode.NOT_SENT) {
                 state = "not sent (no Java-side evidence to send it)";
+            } else if (latest.windowDroppedItems.contains(key + "x")) {
+                // Distinguish a fail-closed window drop from a watch
+                // that did not answer, and say what re-sends it.
+                final boolean battery = cap.type == XiaomiSystemService.COMMAND_TYPE
+                        && cap.subtype == XiaomiSystemService.CMD_BATTERY;
+                final boolean canned = cap.type
+                        == XiaomiNotificationService.COMMAND_TYPE
+                        && cap.subtype
+                        == XiaomiNotificationService.CMD_CANNED_MESSAGES_GET;
+                state = "requested, dropped by send window (fail-closed); "
+                        + (battery ? "battery retry re-sends it"
+                                : canned ? "no automatic re-request (payload required)"
+                                        : "staggered re-request re-sends it");
             } else if (latest.requests.contains(key)) {
                 state = "requested, no response yet";
             } else {

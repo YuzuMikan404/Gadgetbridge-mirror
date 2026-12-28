@@ -794,4 +794,72 @@ public class XiaomiConnectionDiagnosticsTest {
         Assert.assertEquals(s.featKeys, restored.featKeys);
         XiaomiConnectionDiagnostics.onDisconnected();
     }
+
+    @Test
+    public void badPayloadBreakdownAndItemsRecorded() {
+        final XiaomiConnectionDiagnostics.Session s = new XiaomiConnectionDiagnostics.Session();
+        s.startMs = 1767000000000L;
+        s.emptyResponseDropped = 2;
+        s.missingRequiredDropped = 3;
+        s.noSubtypeDropped = 1;
+        s.badPayloadDropped = 6;
+        s.badPayloadItems = "2:1x2,8:8x3,17:-1x1";
+        s.watchedUnknown = "17:2x1,12:9x2";
+        final XiaomiConnectionDiagnostics.Session back =
+                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
+        Assert.assertNotNull(back);
+        Assert.assertEquals(2, back.emptyResponseDropped);
+        Assert.assertEquals(3, back.missingRequiredDropped);
+        Assert.assertEquals(1, back.noSubtypeDropped);
+        Assert.assertEquals(s.badPayloadItems, back.badPayloadItems);
+        Assert.assertEquals(s.watchedUnknown, back.watchedUnknown);
+        Assert.assertEquals("2:1x1", XiaomiConnectionDiagnostics.appendCountedKey("", 2, 1));
+        Assert.assertEquals("2:1x2", XiaomiConnectionDiagnostics.appendCountedKey("2:1x1", 2, 1));
+        Assert.assertEquals("2:1x1,8:29x1",
+                XiaomiConnectionDiagnostics.appendCountedKey("2:1x1", 8, 29));
+    }
+
+    @Test
+    public void watchedUnknownSetIsExact() {
+        final int[][] watched = {{17, 2}, {17, 4}, {17, 17}, {17, 18},
+                {7, 3}, {7, 4}, {2, 47}, {2, 59}, {20, 4}, {20, 7}, {20, 8},
+                {12, 0}, {12, 99}};
+        for (final int[] pair : watched) {
+            Assert.assertTrue(pair[0] + ":" + pair[1],
+                    XiaomiRobustnessPolicy.isWatchedUnknown(pair[0], pair[1]));
+        }
+        final int[][] notWatched = {{17, 0}, {17, 1}, {7, 6}, {2, 1}, {20, 0}, {8, 29}};
+        for (final int[] pair : notWatched) {
+            Assert.assertFalse(pair[0] + ":" + pair[1],
+                    XiaomiRobustnessPolicy.isWatchedUnknown(pair[0], pair[1]));
+        }
+    }
+
+    @Test
+    public void breathingGateSpo2ScreenAndMd5Verdict() {
+        Assert.assertFalse(XiaomiRobustnessPolicy.breathingScoreSupported(false, 1));
+        Assert.assertFalse(XiaomiRobustnessPolicy.breathingScoreSupported(true, 0));
+        Assert.assertTrue(XiaomiRobustnessPolicy.breathingScoreSupported(true, 1));
+        Assert.assertTrue(XiaomiRobustnessPolicy.breathingScoreSupported(true, 2));
+
+        Assert.assertEquals(XiaomiRobustnessPolicy.HR_SCREEN_STRESS_SPO2,
+                XiaomiRobustnessPolicy.heartRateScreenChoice(true, true));
+        Assert.assertEquals(XiaomiRobustnessPolicy.HR_SCREEN_SPO2,
+                XiaomiRobustnessPolicy.heartRateScreenChoice(false, true));
+        Assert.assertEquals(XiaomiRobustnessPolicy.HR_SCREEN_STRESS,
+                XiaomiRobustnessPolicy.heartRateScreenChoice(true, false));
+        Assert.assertEquals(XiaomiRobustnessPolicy.HR_SCREEN_BASE,
+                XiaomiRobustnessPolicy.heartRateScreenChoice(false, false));
+
+        Assert.assertEquals("match", XiaomiRobustnessPolicy.md5Verdict(
+                new byte[]{1, 2, 3}, new byte[]{1, 2, 3}));
+        Assert.assertEquals("mismatch", XiaomiRobustnessPolicy.md5Verdict(
+                new byte[]{1, 2, 3}, new byte[]{1, 2, 4}));
+        Assert.assertEquals("mismatch", XiaomiRobustnessPolicy.md5Verdict(
+                new byte[]{1, 2}, new byte[]{1, 2, 3}));
+        Assert.assertEquals("absent", XiaomiRobustnessPolicy.md5Verdict(
+                new byte[]{1}, null));
+        Assert.assertEquals("no-upload", XiaomiRobustnessPolicy.md5Verdict(
+                null, new byte[]{1}));
+    }
 }

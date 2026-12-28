@@ -185,15 +185,15 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_DEVICE_INFO:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasDeviceInfo())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasDeviceInfo())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleDeviceInfo(cmd.getSystem().getDeviceInfo());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_BATTERY:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasPower() && cmd.getSystem().getPower().hasBattery())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasPower() && cmd.getSystem().getPower().hasBattery())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleBattery(cmd.getSystem().getPower().getBattery());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_FIRMWARE_INSTALL:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasFirmwareInstallResponse())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasFirmwareInstallResponse())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 final int installStatus = cmd.getSystem().getFirmwareInstallResponse().getStatus();
                 if (installStatus != 0) {
                     LOG.warn("Invalid firmware install status {} for {}", installStatus, fwHelper.getId());
@@ -206,11 +206,11 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 getSupport().getDataUploadService().requestUpload(XiaomiDataUploadService.TYPE_FIRMWARE, fwHelper.getBytes());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_PASSWORD_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasPassword())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasPassword())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handlePassword(cmd.getSystem().getPassword());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_DND_MODE_SET:
-                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 LOG.debug("Got set DND, status={}", cmd.getSystem().getDndStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MISC_SETTING_SET:
@@ -222,30 +222,30 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 // must not change stored preferences such as wearing mode.
                 LOG.debug("Got misc setting get response, hasMiscSettingSet={}",
                         cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet());
-                if (!(cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 recordMiscSettingNotes(cmd.getSystem().getMiscSettingSet());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RAISE_TO_WAKE_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasRaiseToWake())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasRaiseToWake())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 final XiaomiSystem.RaiseToWake raise = cmd.getSystem().getRaiseToWake();
                 XiaomiConnectionDiagnostics.note("raiseToWake mode="
                         + (raise.hasMode() ? raise.getMode() : -1)
                         + " start=" + raise.hasStart() + " end=" + raise.hasEnd());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SIMPLE_WIDGETS_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 XiaomiConnectionDiagnostics.note("simpleWidgets count="
                         + cmd.getSystem().getSimpleWidgets().getSimpleWidgetCount());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CAMERA_REMOTE_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasCamera())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasCamera())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleCameraRemote(cmd.getSystem().getCamera());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CAMERA_REMOTE_SET:
                 LOG.debug("Got camera remote set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_FIND_PHONE:
-                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 if (cmd.hasSystem()) {
                     LOG.debug("Got find phone: {}", cmd.getSystem().getFindDevice());
                     final GBDeviceEventFindPhone findPhoneEvent = new GBDeviceEventFindPhone();
@@ -258,50 +258,54 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 }
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_FIND_WATCH:
-                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 if (cmd.hasSystem()) {
                     LOG.debug("Got find device: {}", cmd.getSystem().getFindDevice());
-                    // TODO mark device as found
+                    // Record only: there is no Gadgetbridge device event
+                    // to mark the watch as found, so the response is
+                    // counted here instead of being silently dropped.
+                    XiaomiConnectionDiagnostics.event("find watch response value="
+                            + cmd.getSystem().getFindDevice());
                 }
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_DISPLAY_ITEMS_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasDisplayItems() && cmd.getSystem().getDisplayItems().getDisplayItemCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasDisplayItems() && cmd.getSystem().getDisplayItems().getDisplayItemCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleDisplayItems(cmd.getSystem().getDisplayItems());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_TYPES_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasWorkoutTypes())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasWorkoutTypes())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleWorkoutTypes(cmd.getSystem().getWorkoutTypes());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MISC_SETTING_SET_FROM_BAND:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleMiscSettingSet(cmd.getSystem().getMiscSettingSet());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SILENT_MODE_GET:
                 handlePhoneSilentModeGet();
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SILENT_MODE_SET_FROM_WATCH:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasPhoneSilentModeSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasPhoneSilentModeSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handlePhoneSilentModeSet(cmd.getSystem().getPhoneSilentModeSet());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WIDGET_SCREENS_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasWidgetScreens() && cmd.getSystem().getWidgetScreens().getWidgetScreenCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasWidgetScreens() && cmd.getSystem().getWidgetScreens().getWidgetScreenCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleWidgetScreens(cmd.getSystem().getWidgetScreens());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WIDGET_SCREENS_SET:
                 LOG.debug("Got widget screens set ack, status={}", cmd.getStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WIDGET_PARTS_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasWidgetParts() && cmd.getSystem().getWidgetParts().getWidgetPartCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasWidgetParts() && cmd.getSystem().getWidgetParts().getWidgetPartCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleWidgetParts(cmd.getSystem().getWidgetParts());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case XiaomiVibrationManager.CMD_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasVibrationPatterns())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasVibrationPatterns())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 return vibrationManager.handleCommand(cmd)
                         ? XiaomiRobustnessPolicy.HandleResult.HANDLED
                         : XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
             case XiaomiVibrationManager.CMD_ADD:
             case XiaomiVibrationManager.CMD_REMOVE:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasVibrationPatternAck())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasVibrationPatternAck())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 return vibrationManager.handleCommand(cmd)
                         ? XiaomiRobustnessPolicy.HandleResult.HANDLED
                         : XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
@@ -311,12 +315,12 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                     // basic state, but do not count the empty
                     // response as handled or as a capability answer.
                     handleBasicDeviceState(null);
-                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 }
                 handleBasicDeviceState(cmd.getSystem().getBasicDeviceState());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_DEVICE_STATE:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasDeviceState())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasSystem() && cmd.getSystem().hasDeviceState())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleDeviceState(cmd.getSystem().getDeviceState());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
@@ -459,6 +463,10 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
     private void handleBattery(final XiaomiSystem.Battery battery) {
         LOG.debug("Got battery: {}", battery.getLevel());
+        // Presence only; the last-charge timestamp itself is not recorded.
+        XiaomiConnectionDiagnostics.note("battery lastCharge present=" + battery.hasLastCharge()
+                + " timestampPresent=" + (battery.hasLastCharge()
+                        && battery.getLastCharge().hasTimestampSeconds()));
         if (battery.hasLevel()) {
             onBatteryLevelReceived();
         }
@@ -960,7 +968,10 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             handleSleepDetectionState(deviceState.getSleepState());
         }
 
-        // TODO process warning (unknown possible values) and activity information
+        // Presence only: warning/activity semantics are not evidenced,
+        // so neither value is processed or recorded.
+        XiaomiConnectionDiagnostics.note("deviceState activityPresent=" + deviceState.hasActivityState()
+                + " warningPresent=" + deviceState.hasWarningState());
 
         // request battery state to request battery level and charger state on supported models
         getSupport().sendCommand("request battery state", COMMAND_TYPE, CMD_BATTERY);

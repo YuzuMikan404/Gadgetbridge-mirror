@@ -67,6 +67,10 @@ public class XiaomiBleSupport extends XiaomiConnectionSupport {
             final XiaomiBleProtocolV1 protocolV1 = new XiaomiBleProtocolV1(XiaomiBleSupport.this);
             if (protocolV1.initializeDevice(builder)) {
                 bleProtocol = protocolV1;
+                // V1 has no receive-sequence check, send window or
+                // ack priority; record that limit in the session.
+                XiaomiConnectionDiagnostics.event(
+                        "protocol ble v1 no-seq no-window no-ack-priority");
             } else {
                 final XiaomiBleProtocolV2 protocolV2 = new XiaomiBleProtocolV2(XiaomiBleSupport.this);
                 if (!protocolV2.initializeDevice(builder)) {
@@ -77,6 +81,7 @@ public class XiaomiBleSupport extends XiaomiConnectionSupport {
                 }
 
                 bleProtocol = protocolV2;
+                XiaomiConnectionDiagnostics.event("protocol ble v2");
             }
 
             return builder;
@@ -149,6 +154,11 @@ public class XiaomiBleSupport extends XiaomiConnectionSupport {
 
     @Override
     public void sendDataChunk(String taskName, byte[] chunk, @Nullable XiaomiSendCallback callback) {
+        if (!mXiaomiSupport.isAuthenticated()) {
+            XiaomiConnectionDiagnostics.event("pre-auth data chunk dropped");
+            LOG.warn("Dropping data chunk before authentication: {}", taskName);
+            return;
+        }
         if (bleProtocol != null) {
             bleProtocol.sendDataChunk(taskName, chunk, callback);
         }

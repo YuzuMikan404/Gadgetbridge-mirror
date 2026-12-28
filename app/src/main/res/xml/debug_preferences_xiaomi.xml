@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:title="Xiaomi connection diagnostics">
+
+    <Preference
+        android:icon="@drawable/ic_share"
+        android:key="pref_debug_xiaomi_share"
+        android:persistent="false"
+        android:summary="Masked result only: no address, serial, key or health values"
+        android:title="Share diagnostics" />
+
+    <Preference
+        android:key="pref_debug_xiaomi_report"
+        android:persistent="false"
+        android:title="Recorded connections"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:icon="@drawable/ic_delete"
+        android:key="pref_debug_xiaomi_clear"
+        android:persistent="false"
+        android:title="Clear recorded connections" />
+
+</androidx.preference.PreferenceScreen>

@@ -135,7 +135,7 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
                 getSupport().evaluateGBDeviceEvent(deviceEvtCallControl);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SCREEN_ON_ON_NOTIFICATIONS_GET:
-                if (!(cmd.hasNotification() && cmd.getNotification().hasScreenOnOnNotifications())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasNotification() && cmd.getNotification().hasScreenOnOnNotifications())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 final boolean screenOnOnNotifications = cmd.getNotification().getScreenOnOnNotifications();
                 LOG.debug("Got screen on on notifications: {}", screenOnOnNotifications);
                 final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences(
@@ -154,7 +154,7 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
                 getSupport().evaluateGBDeviceEvent(deviceEvtNotificationControl);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CANNED_MESSAGES_GET:
-                if (!(cmd.hasNotification() && cmd.getNotification().hasCannedMessages())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                if (!(cmd.hasNotification() && cmd.getNotification().hasCannedMessages())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 handleCannedMessages(cmd.getNotification().getCannedMessages());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_REPLY_SEND:

@@ -57,6 +57,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.WearingState;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WearCommon;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiSystem;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.CheckSums;
@@ -100,6 +101,10 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     public static final int CMD_WIDGET_SCREENS_SET = 52;
     public static final int CMD_WIDGET_PARTS_GET = 53;
     public static final int CMD_DEVICE_STATE_GET = 78;
+    // Receive-only: these numbers come from the proto comments, so they are
+    // never sent. If a watch sends them on its own, record instead of warn.
+    public static final int CMD_RAISE_TO_WAKE_GET = 24;
+    public static final int CMD_SIMPLE_WIDGETS_GET = 28;
     public static final int CMD_DEVICE_STATE = 79;
 
     // Not null if we're installing a firmware
@@ -201,6 +206,30 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 return;
             case CMD_MISC_SETTING_SET:
                 LOG.debug("Got misc setting set ack, status={}", cmd.getStatus());
+                return;
+            case CMD_MISC_SETTING_GET:
+                // Record only. This request is never sent by this code (the
+                // setting number rests on a proto comment), and a response
+                // must not change stored preferences such as wearing mode.
+                LOG.debug("Got misc setting get response, hasMiscSettingSet={}",
+                        cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet());
+                if (cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet()) {
+                    recordMiscSettingNotes(cmd.getSystem().getMiscSettingSet());
+                }
+                return;
+            case CMD_RAISE_TO_WAKE_GET:
+                if (cmd.hasSystem() && cmd.getSystem().hasRaiseToWake()) {
+                    final XiaomiSystem.RaiseToWake raise = cmd.getSystem().getRaiseToWake();
+                    XiaomiConnectionDiagnostics.note("raiseToWake mode="
+                            + (raise.hasMode() ? raise.getMode() : -1)
+                            + " start=" + raise.hasStart() + " end=" + raise.hasEnd());
+                }
+                return;
+            case CMD_SIMPLE_WIDGETS_GET:
+                if (cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets()) {
+                    XiaomiConnectionDiagnostics.note("simpleWidgets count="
+                            + cmd.getSystem().getSimpleWidgets().getSimpleWidgetCount());
+                }
                 return;
             case CMD_CAMERA_REMOTE_GET:
                 handleCameraRemote(cmd.getSystem().getCamera());
@@ -377,7 +406,8 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     }
 
     private void handleDeviceInfo(final XiaomiSystem.DeviceInfo deviceInfo) {
-        LOG.debug("Got device info: fw={} hw={} sn={}", deviceInfo.getFirmware(), deviceInfo.getModel(), deviceInfo.getSerialNumber());
+        LOG.debug("Got device info: fw={} hw={}", deviceInfo.getFirmware(), deviceInfo.getModel());
+        XiaomiConnectionDiagnostics.onDeviceInfo(deviceInfo.getFirmware(), deviceInfo.getModel());
 
         final GBDeviceEventVersionInfo gbDeviceEventVersionInfo = new GBDeviceEventVersionInfo();
         gbDeviceEventVersionInfo.fwVersion = deviceInfo.getFirmware();
@@ -476,10 +506,24 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().evaluateGBDeviceEvent(eventUpdatePreferences);
     }
 
+    /** Diagnostics notes only: presence and numeric values, no settings change. */
+    private void recordMiscSettingNotes(final XiaomiSystem.MiscSettingSet miscSettingSet) {
+        if (miscSettingSet.hasDndSync()) {
+            XiaomiConnectionDiagnostics.note("dndSync enabled="
+                    + (miscSettingSet.getDndSync().hasEnabled()
+                            ? miscSettingSet.getDndSync().getEnabled() : -1));
+        }
+        if (miscSettingSet.hasWearingMode()) {
+            XiaomiConnectionDiagnostics.note("miscSetting wearingMode present=true");
+        }
+    }
+
     private void handleMiscSettingSet(final XiaomiSystem.MiscSettingSet miscSettingSet) {
         LOG.debug("Got misc setting set");
 
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences();
+
+        recordMiscSettingNotes(miscSettingSet);
 
         if (miscSettingSet.hasWearingMode()) {
             final String wearMode;

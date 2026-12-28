@@ -34,6 +34,7 @@ import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.DataUploadRequest;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLETypeConversions;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSendCallback;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.CheckSums;
 
@@ -68,7 +69,7 @@ public class XiaomiDataUploadService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         switch (cmd.getSubtype()) {
             case CMD_UPLOAD_START:
                 final DataUploadAck dataUploadAck = cmd.getDataUpload().getDataUploadAck();
@@ -77,7 +78,7 @@ public class XiaomiDataUploadService extends AbstractXiaomiService {
                 if (dataUploadAck.getErrno() != 0) {
                     LOG.warn("Unexpected response");
                     onUploadFinish(false);
-                    return;
+                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
 
                 if (dataUploadAck.hasChunkSize()) {
@@ -88,10 +89,11 @@ public class XiaomiDataUploadService extends AbstractXiaomiService {
 
                 LOG.debug("Using chunk size of {} bytes", chunkSize);
                 doUpload(currentType, currentBytes,dataUploadAck.getResumePosition());
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unknown data upload command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     public void setCallback(@Nullable final Callback callback) {

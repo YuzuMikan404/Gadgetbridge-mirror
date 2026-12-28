@@ -112,6 +112,16 @@ public class DailySummaryParser extends XiaomiActivityParser {
         // (slot 12) is reported by this model at all. There is no
         // consumer of the stored standing value yet; a display is only
         // added once presence is confirmed on the device.
+        XiaomiConnectionDiagnostics.onStandingChecked(sample.getStanding() != null);
+        if (sample.getStanding() != null) {
+            // Screen-only display of the standing hours; the value
+            // itself is not persisted in diagnostics or shared.
+            XiaomiConnectionDiagnostics.onStandingObservation(
+                    "Standing hours (screen only): "
+                            + nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                                    .XiaomiRobustnessPolicy.standingHours(sample.getStanding())
+                            + " h in the latest daily summary");
+        }
         XiaomiConnectionDiagnostics.note(
                 "standingData present=" + (sample.getStanding() != null));
 

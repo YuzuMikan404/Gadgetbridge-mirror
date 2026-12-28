@@ -22,6 +22,7 @@ import android.content.Context;
 import android.location.Location;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
@@ -92,6 +93,8 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
     private final XiaomiPhonebookService phonebookService = new XiaomiPhonebookService(this);
     private final XiaomiRpkService rpkService = new XiaomiRpkService(this);
 
+
+    private final Handler diagnosticsHandler = new Handler(Looper.getMainLooper());
 
     private String cachedFirmwareVersion = null;
     private XiaomiConnectionSupport connectionSupport = null;
@@ -185,6 +188,7 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
 
     @Override
     public void dispose() {
+        diagnosticsHandler.removeCallbacksAndMessages(null);
         saaAlarms.cancel();
 
         for (final AbstractXiaomiService service : mServiceMap.values()) {
@@ -244,6 +248,8 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
     }
 
     public void onDisconnect() {
+        diagnosticsHandler.removeCallbacksAndMessages(null);
+        XiaomiConnectionDiagnostics.onDisconnected();
         // propagate disconnection to services
         for (AbstractXiaomiService service : mServiceMap.values()) {
             service.onDisconnect();
@@ -259,6 +265,14 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         } catch (final Exception e) {
             LOG.error("Failed to parse bytes as protobuf command payload", e);
             return;
+        }
+
+        XiaomiConnectionDiagnostics.onResponse(cmd.getType(), cmd.getSubtype());
+        if (cmd.getType() == XiaomiSystemService.COMMAND_TYPE
+                && cmd.getSubtype() == XiaomiSystemService.CMD_BATTERY && cmd.hasSystem()
+                && cmd.getSystem().hasPower() && cmd.getSystem().getPower().hasBattery()
+                && cmd.getSystem().getPower().getBattery().hasLevel()) {
+            XiaomiConnectionDiagnostics.onBatteryLevel();
         }
 
         final AbstractXiaomiService service = mServiceMap.get(cmd.getType());
@@ -468,6 +482,7 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
 
     protected void onAuthSuccess() {
         LOG.info("onAuthSuccess");
+        XiaomiConnectionDiagnostics.onConnected();
 
         getConnectionSpecificSupport().onAuthSuccess();
 
@@ -478,9 +493,51 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         for (final AbstractXiaomiService service : mServiceMap.values()) {
             service.initialize();
         }
+
+        scheduleCapabilityRerequests();
+    }
+
+    /**
+     * On some watches the initialization burst goes unanswered at the
+     * application layer while a later single request succeeds (the battery
+     * retry is the observed example). Re-send the read-only capability
+     * requests that have not answered yet, one at a time and well after the
+     * burst, so feature flags and their settings can appear without any
+     * manual reconnect or log extraction. Only requests that already exist
+     * on the Java side are re-sent; nothing is configured on the watch.
+     */
+    private void scheduleCapabilityRerequests() {
+        diagnosticsHandler.removeCallbacksAndMessages(null);
+        long delayMs = 35_000L;
+        for (final XiaomiConnectionDiagnostics.Capability cap : XiaomiConnectionDiagnostics.CAPABILITIES) {
+            if (cap.mode != XiaomiConnectionDiagnostics.Mode.EXISTING) {
+                // Receive-only entries are never sent: their command or
+                // setting numbers rest on proto comments only.
+                continue;
+            }
+            // Battery has its own retry; canned messages need a payload.
+            if ((cap.type == XiaomiSystemService.COMMAND_TYPE
+                    && cap.subtype == XiaomiSystemService.CMD_BATTERY)
+                    || (cap.type == XiaomiNotificationService.COMMAND_TYPE
+                    && cap.subtype == XiaomiNotificationService.CMD_CANNED_MESSAGES_GET)) {
+                continue;
+            }
+            final int type = cap.type;
+            final int subtype = cap.subtype;
+            final String label = cap.label;
+            diagnosticsHandler.postDelayed(() -> {
+                if (XiaomiConnectionDiagnostics.hasResponded(type, subtype)) {
+                    return;
+                }
+                XiaomiConnectionDiagnostics.onRerequest();
+                sendCommand("re-request " + label, type, subtype);
+            }, delayMs);
+            delayMs += 2_000L;
+        }
     }
 
     public void sendCommand(final String taskName, final XiaomiProto.Command command) {
+        XiaomiConnectionDiagnostics.onRequest(command.getType(), command.getSubtype());
         getConnectionSpecificSupport().sendCommand(taskName, command);
     }
 

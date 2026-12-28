@@ -27,6 +27,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.MusicStateSpec;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.Music;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.MusicInfo;
 import nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.XiaomiProto;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiRobustnessPolicy;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.util.MediaManager;
 
@@ -62,7 +63,7 @@ public class XiaomiMusicService extends AbstractXiaomiService {
     }
 
     @Override
-    public void handleCommand(final XiaomiProto.Command cmd) {
+    public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
         final Music music = cmd.getMusic();
 
         switch (cmd.getSubtype()) {
@@ -70,7 +71,7 @@ public class XiaomiMusicService extends AbstractXiaomiService {
                 LOG.debug("Got music request from watch");
                 mediaManager.refresh();
                 sendMusicStateToDevice();
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MUSIC_BUTTON:
                 LOG.debug("Got music button from watch: {}", music.getMediaKey().getKey());
                 final GBDeviceEventMusicControl deviceEventMusicControl = new GBDeviceEventMusicControl();
@@ -101,13 +102,14 @@ public class XiaomiMusicService extends AbstractXiaomiService {
                     }
                     default:
                         LOG.warn("Unexpected media button key {}", music.getMediaKey().getKey());
-                        return;
+                        return XiaomiRobustnessPolicy.HandleResult.HANDLED;
                 }
                 getSupport().evaluateGBDeviceEvent(deviceEventMusicControl);
-                return;
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
         }
 
         LOG.warn("Unknown music command {}", cmd.getSubtype());
+        return XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
     }
 
     public void onSetMusicState(final MusicStateSpec stateSpec) {

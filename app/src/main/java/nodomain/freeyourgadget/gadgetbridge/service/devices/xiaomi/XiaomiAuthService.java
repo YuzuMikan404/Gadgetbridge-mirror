@@ -165,7 +165,7 @@ public class XiaomiAuthService extends AbstractXiaomiService {
             case CMD_NONCE: {
                 if (!cmd.hasAuth() || !cmd.getAuth().hasDeviceVerify()) {
                     LOG.warn("Auth nonce without deviceVerify payload, dropping");
-                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_BAD_PAYLOAD;
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 }
                 LOG.debug("Got watch nonce");
 

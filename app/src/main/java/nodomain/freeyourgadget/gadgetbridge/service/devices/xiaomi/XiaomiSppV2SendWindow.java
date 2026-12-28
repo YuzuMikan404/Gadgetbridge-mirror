@@ -52,11 +52,19 @@ final class XiaomiSppV2SendWindow {
      * Tracks a written frame until it is acked. Past {@link #MAX_TRACKED_FRAMES} the oldest frame
      * is forgotten and can no longer be resent.
      */
-    synchronized void onSent(final int sequenceNumber, final byte[] frame) {
+    /** @return how many oldest frames were forgotten past the cap. */
+    synchronized int onSent(final int sequenceNumber, final byte[] frame) {
         unacked.addLast(new Frame(sequenceNumber, frame));
+        int forgotten = 0;
         while (unacked.size() > MAX_TRACKED_FRAMES) {
             unacked.removeFirst();
+            forgotten++;
         }
+        return forgotten;
+    }
+
+    synchronized boolean hasSpace(final int limit) {
+        return limit < 0 || unacked.size() < limit;
     }
 
     /**

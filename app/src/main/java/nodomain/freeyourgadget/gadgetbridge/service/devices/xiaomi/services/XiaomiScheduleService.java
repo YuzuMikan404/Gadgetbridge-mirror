@@ -110,6 +110,26 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
         return WORLD_CLOCK_CODES.get(timeZoneId);
     }
 
+    /** Evidenced timezone for a code the watch reported, or null when
+     * the code has no evidenced mapping. Never guess a city. */
+    public static String timeZoneForWorldClockCode(final String code) {
+        for (final Map.Entry<String, String> entry : WORLD_CLOCK_CODES.entrySet()) {
+            if (entry.getValue().equals(code)) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /** Timezone id to store for a received code: the evidenced
+     * timezone, or the code itself as a placeholder so the clock is
+     * visible by its code and a later send aborts as unmapped
+     * instead of replacing the watch list with a partial one. */
+    public static String storedTimeZoneIdForWorldClockCode(final String code) {
+        final String timeZoneId = timeZoneForWorldClockCode(code);
+        return timeZoneId != null ? timeZoneId : code;
+    }
+
     /** Maps every timezone to its watch code, or returns null when any
      * timezone has no evidenced code, so nothing partial is sent. */
     public static java.util.List<String> mapWorldClockCodes(final java.util.List<String> timeZoneIds) {
@@ -523,6 +543,71 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
         XiaomiConnectionDiagnostics.onWorldClockCodesObservation(
                 "World clock codes reported by the watch (screen only): "
                         + worldClocks.getWorldClockList());
+        syncWorldClocksToDb(worldClocks.getWorldClockList());
+    }
+
+    // The world-clock screen reads only the database, so received
+    // clocks must be persisted or the screen stays empty even when
+    // the watch reports clocks. Add missing entries only: never
+    // delete database entries the watch did not report (they may be
+    // unsent local edits), and never guess a city for an unmapped
+    // code (stored by code, see storedTimeZoneIdForWorldClockCode).
+    private void syncWorldClocksToDb(final List<String> codes) {
+        try {
+            final List<nodomain.freeyourgadget.gadgetbridge.entities.WorldClock> existing =
+                    DBHelper.getWorldClocks(getSupport().getDevice());
+            final Set<String> existingTimeZoneIds = new HashSet<>();
+            final Set<String> existingIds = new HashSet<>();
+            for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : existing) {
+                existingTimeZoneIds.add(clock.getTimeZoneId());
+                existingIds.add(clock.getWorldClockId());
+            }
+            int added = 0;
+            int unmapped = 0;
+            try (DBHandler db = GBApplication.acquireDB()) {
+                final DaoSession daoSession = db.getDaoSession();
+                final Device device = DBHelper.getDevice(getSupport().getDevice(), daoSession);
+                final User user = DBHelper.getUser(daoSession);
+                if (device == null || user == null) {
+                    return;
+                }
+                for (final String code : new HashSet<>(codes)) {
+                    if (code == null || code.isEmpty()) {
+                        continue;
+                    }
+                    final String timeZoneId = storedTimeZoneIdForWorldClockCode(code);
+                    if (timeZoneForWorldClockCode(code) == null) {
+                        unmapped++;
+                    }
+                    final String id = "xiaomi_wc_" + code;
+                    if (existingIds.contains(id) || existingTimeZoneIds.contains(timeZoneId)) {
+                        continue;
+                    }
+                    final String label = timeZoneId.contains("/")
+                            ? timeZoneId.substring(timeZoneId.lastIndexOf('/') + 1)
+                            : code;
+                    final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock =
+                            new nodomain.freeyourgadget.gadgetbridge.entities.WorldClock();
+                    clock.setEnabled(true);
+                    clock.setTimeZoneId(timeZoneId);
+                    clock.setLabel(label);
+                    clock.setCode(label.length() > 3 ? label.substring(0, 3).toUpperCase(java.util.Locale.ROOT) : label.toUpperCase(java.util.Locale.ROOT));
+                    clock.setDeviceId(device.getId());
+                    clock.setUserId(user.getId());
+                    clock.setWorldClockId(id);
+                    DBHelper.store(clock);
+                    existingIds.add(id);
+                    existingTimeZoneIds.add(timeZoneId);
+                    added++;
+                }
+            }
+            if (added > 0 || unmapped > 0) {
+                XiaomiConnectionDiagnostics.note("worldClocks synced added=" + added
+                        + " unmapped=" + unmapped);
+            }
+        } catch (final Exception e) {
+            LOG.error("Error syncing world clocks to database", e);
+        }
     }
 
     public void onSetAlarms(final ArrayList<? extends Alarm> alarms) {

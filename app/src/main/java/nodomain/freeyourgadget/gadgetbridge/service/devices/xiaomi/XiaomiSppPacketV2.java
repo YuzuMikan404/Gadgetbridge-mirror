@@ -127,6 +127,10 @@ public abstract class XiaomiSppPacketV2 {
 
         public static class Builder extends XiaomiSppPacketV2.Builder<Builder> {
             private int opCode = -1;
+            private byte[] version = null;
+            private int maxPacketSize = -1;
+            private int txWin = -1;
+            private int sendTimeout = -1;
 
             public Builder() {
                 setPacketType(PACKET_TYPE_SESSION_CONFIG);
@@ -137,6 +141,26 @@ public abstract class XiaomiSppPacketV2 {
                 return this;
             }
 
+            public Builder setVersion(final byte[] version) {
+                this.version = version;
+                return this;
+            }
+
+            public Builder setMaxPacketSize(final int maxPacketSize) {
+                this.maxPacketSize = maxPacketSize;
+                return this;
+            }
+
+            public Builder setTxWin(final int txWin) {
+                this.txWin = txWin;
+                return this;
+            }
+
+            public Builder setSendTimeout(final int sendTimeout) {
+                this.sendTimeout = sendTimeout;
+                return this;
+            }
+
             @Override
             public XiaomiSppPacketV2 build() {
                 return new SessionConfigPacket(this);
@@ -144,14 +168,38 @@ public abstract class XiaomiSppPacketV2 {
         }
 
         private final int opCode;
+        private final byte[] version;
+        private final int maxPacketSize;
+        private final int txWin;
+        private final int sendTimeout;
 
         protected SessionConfigPacket(final Builder builder) {
             super(builder.packetType, builder.packetNumber);
             this.opCode = builder.opCode;
+            this.version = builder.version;
+            this.maxPacketSize = builder.maxPacketSize;
+            this.txWin = builder.txWin;
+            this.sendTimeout = builder.sendTimeout;
         }
 
         public int getOpCode() {
             return this.opCode;
+        }
+
+        public byte[] getVersion() {
+            return this.version;
+        }
+
+        public int getMaxPacketSize() {
+            return this.maxPacketSize;
+        }
+
+        public int getTxWin() {
+            return this.txWin;
+        }
+
+        public int getSendTimeout() {
+            return this.sendTimeout;
         }
 
         @Override
@@ -192,6 +240,9 @@ public abstract class XiaomiSppPacketV2 {
             }
 
             final int opCode = buffer.get() & 0xff;
+            final Builder builder = new Builder()
+                    .setSequenceNumber(sequenceNumber)
+                    .setOpCode(opCode);
 
             switch (opCode) {
                 case OPCODE_START_SESSION_REQUEST:
@@ -205,7 +256,6 @@ public abstract class XiaomiSppPacketV2 {
                             break;
                         }
 
-                        // TODO store and handle values
                         switch (key) {
                             case KEY_VERSION: {
                                 if (valueSize != VALUE_SIZE_VERSION) {
@@ -216,6 +266,7 @@ public abstract class XiaomiSppPacketV2 {
 
                                 final byte[] version = new byte[valueSize];
                                 buffer.get(version);
+                                builder.setVersion(version);
                                 LOG.debug("received SPPv2 version: {}", GB.hexdump(version));
                                 break;
                             }
@@ -226,7 +277,9 @@ public abstract class XiaomiSppPacketV2 {
                                     break;
                                 }
 
-                                LOG.debug("received max packet size: {}", buffer.getShort() & 0xffff);
+                                final int maxPacketSize = buffer.getShort() & 0xffff;
+                                builder.setMaxPacketSize(maxPacketSize);
+                                LOG.debug("received max packet size: {}", maxPacketSize);
                                 break;
                             }
                             case KEY_TX_WIN: {
@@ -236,7 +289,9 @@ public abstract class XiaomiSppPacketV2 {
                                     break;
                                 }
 
-                                LOG.debug("received tx win: {}", buffer.getShort() & 0xffff);
+                                final int txWin = buffer.getShort() & 0xffff;
+                                builder.setTxWin(txWin);
+                                LOG.debug("received tx win: {}", txWin);
                                 break;
                             }
                             case KEY_SEND_TIMEOUT: {
@@ -246,7 +301,9 @@ public abstract class XiaomiSppPacketV2 {
                                     break;
                                 }
 
-                                LOG.debug("received send timeout: {}ms", buffer.getShort() & 0xffff);
+                                final int sendTimeout = buffer.getShort() & 0xffff;
+                                builder.setSendTimeout(sendTimeout);
+                                LOG.debug("received send timeout: {}ms", sendTimeout);
                                 break;
                             }
                             default: {
@@ -272,10 +329,7 @@ public abstract class XiaomiSppPacketV2 {
                 }
             }
 
-            return new Builder()
-                    .setSequenceNumber(sequenceNumber)
-                    .setOpCode(opCode)
-                    .build();
+            return builder.build();
         }
     }
 

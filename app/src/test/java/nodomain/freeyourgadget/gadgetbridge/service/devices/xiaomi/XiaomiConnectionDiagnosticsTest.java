@@ -235,13 +235,13 @@ public class XiaomiConnectionDiagnosticsTest {
         // An unmapped timezone aborts the whole send instead of sending
         // a partial list that could replace the watch's clocks.
         Assert.assertNull(XiaomiScheduleService.mapWorldClockCodes(
-                Arrays.asList("Europe/Lisbon", "Asia/Tokyo")));
-        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("Asia/Tokyo"));
+                Arrays.asList("Europe/Lisbon", "America/New_York")));
+        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("America/New_York"));
         // The abort note counts unmapped cities without naming them.
         Assert.assertEquals(0, XiaomiScheduleService.unmappedWorldClockCount(
                 Arrays.asList("Europe/Lisbon", "Australia/Sydney")));
         Assert.assertEquals(2, XiaomiScheduleService.unmappedWorldClockCount(
-                Arrays.asList("Europe/Lisbon", "Asia/Tokyo", "Europe/Paris")));
+                Arrays.asList("Europe/Lisbon", "America/New_York", "Europe/Athens")));
     }
 
     @Test
@@ -920,6 +920,66 @@ public class XiaomiConnectionDiagnosticsTest {
                 XiaomiScheduleService.storedTimeZoneIdForWorldClockCode("C151"));
         Assert.assertNull(XiaomiScheduleService.mapWorldClockCodes(
                 Arrays.asList("Australia/Sydney", "C999")));
+    }
+
+    @Test
+    public void worldClockCodesFromDeviceShare20261229() {
+        // One diagnostics share reported these 20 codes in this order,
+        // with the city order confirmed on the watch. The previously
+        // evidenced anchors match: C151 Sydney (18th), C325
+        // Wellington (20th).
+        final String[][] expected = {
+                {"C67", "America/Los_Angeles"},
+                {"C40", "America/Chicago"},
+                {"C174", "Europe/London"},
+                {"C128", "Asia/Yangon"},
+                {"C266", "Africa/Johannesburg"},
+                {"C182", "Europe/Paris"},
+                {"C268", "America/Sao_Paulo"},
+                {"C7", "Africa/Cairo"},
+                {"C110", "Asia/Dubai"},
+                {"C180", "Europe/Moscow"},
+                {"C314", "Asia/Kolkata"},
+                {"C267", "Asia/Karachi"},
+                {"C105", "Asia/Bangkok"},
+                {"C132", "Asia/Singapore"},
+                {"C114", "Asia/Hong_Kong"},
+                {"C252", "Asia/Shanghai"},
+                {"C130", "Asia/Seoul"},
+                {"C151", "Australia/Sydney"},
+                {"C136", "Asia/Tokyo"},
+                {"C325", "Pacific/Auckland"},
+        };
+        for (final String[] pair : expected) {
+            Assert.assertEquals(pair[1],
+                    XiaomiScheduleService.timeZoneForWorldClockCode(pair[0]));
+            Assert.assertEquals(pair[0],
+                    XiaomiScheduleService.worldClockCodeFor(pair[1]));
+            Assert.assertEquals(pair[1],
+                    XiaomiScheduleService.storedTimeZoneIdForWorldClockCode(pair[0]));
+        }
+        // Not evidenced yet: never guessed.
+        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("America/New_York"));
+        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("Pacific/Honolulu"));
+        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("Europe/Athens"));
+        Assert.assertNull(XiaomiScheduleService.worldClockCodeFor("Asia/Tehran"));
+    }
+
+    @Test
+    public void placeholderRowsUpgradeOnceCodeIsMapped() {
+        // Stored by code before the mapping existed: upgrade.
+        Assert.assertEquals("Asia/Tokyo",
+                XiaomiScheduleService.placeholderUpgradeTimeZoneId("C136", "C136"));
+        Assert.assertEquals("Pacific/Auckland",
+                XiaomiScheduleService.placeholderUpgradeTimeZoneId("C325", "C325"));
+        // Already a real timezone (user-edited or already upgraded): leave.
+        Assert.assertNull(
+                XiaomiScheduleService.placeholderUpgradeTimeZoneId("Asia/Tokyo", "C136"));
+        // Code still unmapped: leave as code.
+        Assert.assertNull(
+                XiaomiScheduleService.placeholderUpgradeTimeZoneId("C999", "C999"));
+        Assert.assertNull(
+                XiaomiScheduleService.placeholderUpgradeTimeZoneId(null, "C136"));
     }
 
     @Test

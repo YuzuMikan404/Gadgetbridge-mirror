@@ -1082,6 +1082,62 @@ public class XiaomiConnectionDiagnosticsTest {
     }
 
     @Test
+    public void syncedWorldClockIdsKeepWatchOrder() {
+        // Watch order Tehran, Athens, Honolulu, New York. The
+        // screen reads rows ordered by world clock id, so the ids
+        // must sort in watch order, not code-number order
+        // (C134, C205, C305, C77 put Honolulu before Athens).
+        final java.util.List<String> fourCities =
+                Arrays.asList("C134", "C305", "C205", "C77");
+        final java.util.List<String> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < fourCities.size(); i++) {
+            ids.add(XiaomiScheduleService.syncedWorldClockId(i, fourCities.get(i)));
+        }
+        final java.util.List<String> sorted = new java.util.ArrayList<>(ids);
+        java.util.Collections.sort(sorted);
+        Assert.assertEquals(ids, sorted);
+        Assert.assertEquals("xiaomi_wc_01_C305", ids.get(1));
+        // Both id shapes parse back to the code; user rows do not.
+        Assert.assertEquals("C305",
+                XiaomiScheduleService.syncedWorldClockCode("xiaomi_wc_01_C305"));
+        Assert.assertEquals("C305",
+                XiaomiScheduleService.syncedWorldClockCode("xiaomi_wc_C305"));
+        Assert.assertNull(XiaomiScheduleService.syncedWorldClockCode(
+                "123e4567-e89b-12d3-a456-426614174000"));
+        Assert.assertNull(XiaomiScheduleService.syncedWorldClockCode(null));
+        Assert.assertNull(XiaomiScheduleService.syncedWorldClockCode("xiaomi_wc_1_C305"));
+        // Old unpositioned rows move to their reported position,
+        // and a swap moves both rows.
+        Assert.assertEquals("xiaomi_wc_01_C305",
+                XiaomiScheduleService.reorderedSyncedWorldClockId(
+                        "xiaomi_wc_C305", fourCities));
+        Assert.assertEquals("xiaomi_wc_02_C205",
+                XiaomiScheduleService.reorderedSyncedWorldClockId(
+                        "xiaomi_wc_01_C205", fourCities));
+        // Already at the reported position: no rewrite.
+        Assert.assertNull(XiaomiScheduleService.reorderedSyncedWorldClockId(
+                "xiaomi_wc_00_C134", fourCities));
+        // User-created row and unreported code: no rewrite.
+        Assert.assertNull(XiaomiScheduleService.reorderedSyncedWorldClockId(
+                "123e4567-e89b-12d3-a456-426614174000", fourCities));
+        Assert.assertNull(XiaomiScheduleService.reorderedSyncedWorldClockId(
+                "xiaomi_wc_C136", fourCities));
+        // Untrustworthy reports rewrite nothing: empty, duplicated.
+        Assert.assertNull(XiaomiScheduleService.reorderedSyncedWorldClockId(
+                "xiaomi_wc_C305", Arrays.<String>asList()));
+        Assert.assertNull(XiaomiScheduleService.reorderedSyncedWorldClockId(
+                "xiaomi_wc_C305", Arrays.asList("C305", "C305")));
+        // Stale and relabel checks understand positioned ids too.
+        Assert.assertTrue(XiaomiScheduleService.isStaleSyncedWorldClockRow(
+                "xiaomi_wc_04_C136", fourCities));
+        Assert.assertFalse(XiaomiScheduleService.isStaleSyncedWorldClockRow(
+                "xiaomi_wc_01_C305", fourCities));
+        Assert.assertEquals("Cape Town",
+                XiaomiScheduleService.relabeledWorldClockLabel(
+                        "xiaomi_wc_03_C266", "Africa/Johannesburg", "Johannesburg"));
+    }
+
+    @Test
     public void placeholderRowsUpgradeOnceCodeIsMapped() {
         // Stored by code before the mapping existed: upgrade.
         Assert.assertEquals("Asia/Tokyo",

@@ -105,10 +105,40 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
         // reported code was C325, so C325 is Wellington
         // (Pacific/Auckland timezone, UTC+13 in NZ daylight time).
         put("Pacific/Auckland", "C325");
-        // TODO map everything. Only these codes are evidenced; do not
-        // guess codes for other timezones. Unmapped clocks abort the send
-        // (see mapWorldClockCodes) instead of sending a partial list that
-        // could replace the clocks configured on the watch.
+        // Evidenced on device 2026-12-29: one diagnostics share reported
+        // 20 codes in this order: C67, C40, C174, C128, C266, C182,
+        // C268, C7, C110, C180, C314, C267, C105, C132, C114, C252,
+        // C130, C151, C136, C325. The city order for that share was
+        // confirmed on the watch as Los Angeles, Chicago, London,
+        // Yangon, Cape Town, Paris, Rio de Janeiro, Cairo, Dubai,
+        // Moscow, New Delhi, Islamabad, Bangkok, Singapore, Hong Kong,
+        // Beijing, Seoul, Sydney, Tokyo, Wellington. The two codes
+        // already evidenced before this share match their positions:
+        // C151 is Sydney (18th) and C325 is Wellington (20th).
+        put("America/Los_Angeles", "C67");
+        put("America/Chicago", "C40");
+        put("Europe/London", "C174");
+        put("Asia/Yangon", "C128");
+        put("Africa/Johannesburg", "C266");
+        put("Europe/Paris", "C182");
+        put("America/Sao_Paulo", "C268");
+        put("Africa/Cairo", "C7");
+        put("Asia/Dubai", "C110");
+        put("Europe/Moscow", "C180");
+        put("Asia/Kolkata", "C314");
+        put("Asia/Karachi", "C267");
+        put("Asia/Bangkok", "C105");
+        put("Asia/Singapore", "C132");
+        put("Asia/Hong_Kong", "C114");
+        put("Asia/Shanghai", "C252");
+        put("Asia/Seoul", "C130");
+        put("Asia/Tokyo", "C136");
+        // TODO map the rest. Only evidenced codes are listed; do not
+        // guess codes for other timezones (for example New York,
+        // Honolulu, Athens and Tehran are not evidenced yet).
+        // Unmapped clocks abort the send (see mapWorldClockCodes)
+        // instead of sending a partial list that could replace the
+        // clocks configured on the watch.
     }};
 
     public static String worldClockCodeFor(final String timeZoneId) {
@@ -133,6 +163,20 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     public static String storedTimeZoneIdForWorldClockCode(final String code) {
         final String timeZoneId = timeZoneForWorldClockCode(code);
         return timeZoneId != null ? timeZoneId : code;
+    }
+
+    /** Timezone to upgrade a stored placeholder row to, or null when
+     * no upgrade applies. Rows stored before a code was evidenced
+     * carry the code itself as timezone id; once the code is mapped,
+     * the row must take the real timezone or the screen keeps showing
+     * the code. Rows the user edited to a real timezone are left
+     * alone. */
+    public static String placeholderUpgradeTimeZoneId(final String storedTimeZoneId,
+                                                      final String code) {
+        if (storedTimeZoneId == null || !storedTimeZoneId.equals(code)) {
+            return null;
+        }
+        return timeZoneForWorldClockCode(code);
     }
 
     /** Maps every timezone to its watch code, or returns null when any
@@ -567,7 +611,30 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
             }
             int added = 0;
             int unmapped = 0;
+            int upgraded = 0;
             try (DBHandler db = GBApplication.acquireDB()) {
+                // Rows stored by code before that code was evidenced
+                // take the real timezone now, or the screen would keep
+                // showing the code after the mapping was added.
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : existing) {
+                    final String clockId = clock.getWorldClockId();
+                    if (clockId == null || !clockId.startsWith("xiaomi_wc_")) {
+                        continue;
+                    }
+                    final String code = clockId.substring("xiaomi_wc_".length());
+                    final String upgrade = placeholderUpgradeTimeZoneId(clock.getTimeZoneId(), code);
+                    if (upgrade == null || existingTimeZoneIds.contains(upgrade)) {
+                        continue;
+                    }
+                    final String label = upgrade.substring(upgrade.lastIndexOf('/') + 1);
+                    clock.setTimeZoneId(upgrade);
+                    clock.setLabel(label);
+                    clock.setCode(label.length() > 3 ? label.substring(0, 3).toUpperCase(java.util.Locale.ROOT) : label.toUpperCase(java.util.Locale.ROOT));
+                    DBHelper.store(clock);
+                    existingTimeZoneIds.remove(code);
+                    existingTimeZoneIds.add(upgrade);
+                    upgraded++;
+                }
                 final DaoSession daoSession = db.getDaoSession();
                 final Device device = DBHelper.getDevice(getSupport().getDevice(), daoSession);
                 final User user = DBHelper.getUser(daoSession);
@@ -604,9 +671,9 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                     added++;
                 }
             }
-            if (added > 0 || unmapped > 0) {
+            if (added > 0 || unmapped > 0 || upgraded > 0) {
                 XiaomiConnectionDiagnostics.note("worldClocks synced added=" + added
-                        + " unmapped=" + unmapped);
+                        + " unmapped=" + unmapped + " upgraded=" + upgraded);
             }
         } catch (final Exception e) {
             LOG.error("Error syncing world clocks to database", e);

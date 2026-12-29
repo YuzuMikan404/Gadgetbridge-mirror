@@ -92,7 +92,7 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
     // are unchanged; translation resources are not touched.
     private fun applyJapaneseLabels() {
         preferenceScreen?.title =
-            (preferenceScreen?.title ?: "") + "（接続診断）"
+            (preferenceScreen?.title ?: "").toString() + "（接続診断）"
         label(PREF_SHARE, "診断を共有",
             "共有されるのはマスク済みの結果だけです。アドレス、シリアル、" +
                 "鍵、健康の値は含まれません。")

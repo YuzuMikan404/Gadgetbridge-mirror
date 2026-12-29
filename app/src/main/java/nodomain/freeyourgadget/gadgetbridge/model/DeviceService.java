@@ -67,6 +67,7 @@ public interface DeviceService extends EventHandler {
     String ACTION_SET_ALARMS = PREFIX + ".action.set_alarms";
     String ACTION_SAVE_ALARMS = PREFIX + ".action.save_alarms";
     String ACTION_SAVE_REMINDERS = PREFIX + ".action.save_reminders";
+    String ACTION_SAVE_WORLD_CLOCKS = PREFIX + ".action.save_world_clocks";
     String ACTION_SET_REMINDERS = PREFIX + ".action.set_reminders";
     String ACTION_SET_LOYALTY_CARDS = PREFIX + ".action.set_loyalty_cards";
     String ACTION_SET_WORLD_CLOCKS = PREFIX + ".action.set_world_clocks";

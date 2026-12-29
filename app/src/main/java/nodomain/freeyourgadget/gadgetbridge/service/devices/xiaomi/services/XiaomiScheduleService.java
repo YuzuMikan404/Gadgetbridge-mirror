@@ -156,6 +156,19 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     // id. Only those rows are sync-owned: user-created rows have a
     // random UUID instead (ConfigureWorldClocks) and are never
     // deleted or relabelled by the receive sync.
+    //
+    // The id also carries the position the watch reported the city
+    // at: xiaomi_wc_<position>_<code>, position zero-padded to two
+    // digits (the watch holds at most 20). The world clock table
+    // has no sort-order column, and the screen (and the send list,
+    // which is the screen's list) reads rows ordered by world
+    // clock id (DBHelper.getWorldClocks), so encoding the watch
+    // position in the id is what makes the phone show and send
+    // the watch's order instead of code-number order (Tehran
+    // C134, Honolulu C205, Athens C305, New York C77). Rows stored
+    // before this carry the old xiaomi_wc_<code> id; they are
+    // rewritten to the positioned id on the next trustworthy
+    // report, preserving their other fields.
     private static final String WORLD_CLOCK_DB_PREFIX = "xiaomi_wc_";
 
     // Display name of each evidenced code as the watch names the
@@ -209,6 +222,52 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                 : label.toUpperCase(java.util.Locale.ROOT);
     }
 
+    /** Code a sync-owned row was created for, or null when the id
+     * is not a sync-owned row (user-created UUID, null, malformed).
+     * Accepts both the positioned id (xiaomi_wc_01_C305) and the
+     * old unpositioned one (xiaomi_wc_C305). */
+    public static String syncedWorldClockCode(final String worldClockId) {
+        if (worldClockId == null
+                || !worldClockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+            return null;
+        }
+        String rest = worldClockId.substring(WORLD_CLOCK_DB_PREFIX.length());
+        if (rest.length() > 3 && rest.charAt(2) == '_'
+                && Character.isDigit(rest.charAt(0))
+                && Character.isDigit(rest.charAt(1))) {
+            rest = rest.substring(3);
+        }
+        return rest.matches("C[0-9]+") ? rest : null;
+    }
+
+    /** Sync-owned row id for a code at a watch position. Zero
+     * padding makes id order (the screen and send order) match
+     * watch position order for the at most 20 cities. */
+    public static String syncedWorldClockId(final int position, final String code) {
+        return String.format(java.util.Locale.ROOT, "%s%02d_%s",
+                WORLD_CLOCK_DB_PREFIX, position, code);
+    }
+
+    /** Positioned id a sync-owned row must move to so the screen
+     * shows the watch's order, or null when no rewrite applies:
+     * user-created row, code not in the report, already at the
+     * reported position, or an untrustworthy report (empty,
+     * oversized, duplicated, malformed), which must not rewrite
+     * or delete anything. */
+    public static String reorderedSyncedWorldClockId(final String worldClockId,
+                                                     final List<String> reportedCodes) {
+        final String code = syncedWorldClockCode(worldClockId);
+        if (code == null || !isTrustworthyWorldClockReport(reportedCodes)) {
+            return null;
+        }
+        final int position = reportedCodes.indexOf(code);
+        if (position < 0) {
+            return null;
+        }
+        final String desired = syncedWorldClockId(position, code);
+        return desired.equals(worldClockId) ? null : desired;
+    }
+
     /** Watch city name to relabel a sync-owned row to, or null when
      * no relabel applies. Only rows still carrying an auto-generated
      * label (the code itself, or the timezone's city part such as
@@ -218,11 +277,10 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     public static String relabeledWorldClockLabel(final String worldClockId,
                                                   final String storedTimeZoneId,
                                                   final String currentLabel) {
-        if (worldClockId == null
-                || !worldClockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+        final String code = syncedWorldClockCode(worldClockId);
+        if (code == null) {
             return null;
         }
-        final String code = worldClockId.substring(WORLD_CLOCK_DB_PREFIX.length());
         final String timeZoneId = timeZoneForWorldClockCode(code);
         if (timeZoneId == null
                 || !(code.equals(storedTimeZoneId)
@@ -266,13 +324,11 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
      * the receive sync. */
     public static boolean isStaleSyncedWorldClockRow(final String worldClockId,
                                                      final List<String> reportedCodes) {
-        if (!isTrustworthyWorldClockReport(reportedCodes)
-                || worldClockId == null
-                || !worldClockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+        if (!isTrustworthyWorldClockReport(reportedCodes)) {
             return false;
         }
-        final String code = worldClockId.substring(WORLD_CLOCK_DB_PREFIX.length());
-        return code.matches("C[0-9]+") && !reportedCodes.contains(code);
+        final String code = syncedWorldClockCode(worldClockId);
+        return code != null && !reportedCodes.contains(code);
     }
 
     /** Timezone ids with duplicates removed, order preserved, so a
@@ -771,8 +827,13 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     //   keeps its all-or-nothing protection, so this cleanup can
     //   never overwrite the watch's cities.
     // Unmapped codes are never assigned a guessed city (stored by
-    // code, see storedTimeZoneIdForWorldClockCode). The sync is
-    // idempotent: a failure part-way is retried on the next report
+    // code, see storedTimeZoneIdForWorldClockCode). The watch's
+    // order is kept by rewriting sync-owned row ids to the
+    // reported positions (see WORLD_CLOCK_DB_PREFIX), under the
+    // same trustworthy-report gate as deletion and preserving
+    // every other field, so a user-edited label or enabled state
+    // on a sync-owned row survives a reorder.
+    // The sync is idempotent: a failure part-way is retried on the next report
     // and converges to the reported list.
     private void syncWorldClocksToDb(final List<String> codes) {
         try {
@@ -783,6 +844,7 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
             int unmapped = 0;
             int upgraded = 0;
             int relabeled = 0;
+            int reordered = 0;
             int keptLocal = 0;
             try (DBHandler db = GBApplication.acquireDB()) {
                 final DaoSession daoSession = db.getDaoSession();
@@ -802,17 +864,21 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                         removed++;
                     } else {
                         survivors.add(clock);
-                        if (clock.getWorldClockId() == null
-                                || !clock.getWorldClockId().startsWith(WORLD_CLOCK_DB_PREFIX)) {
+                        if (syncedWorldClockCode(clock.getWorldClockId()) == null) {
                             keptLocal++;
                         }
                     }
                 }
                 final Set<String> existingTimeZoneIds = new HashSet<>();
                 final Set<String> existingIds = new HashSet<>();
+                final Set<String> existingCodes = new HashSet<>();
                 for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : survivors) {
                     existingTimeZoneIds.add(clock.getTimeZoneId());
                     existingIds.add(clock.getWorldClockId());
+                    final String existingCode = syncedWorldClockCode(clock.getWorldClockId());
+                    if (existingCode != null) {
+                        existingCodes.add(existingCode);
+                    }
                 }
                 // Rows stored by code before that code was evidenced
                 // take the real timezone now, or the screen would keep
@@ -821,10 +887,10 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                 // watch's city name (Cape Town, Wellington, ...).
                 for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : survivors) {
                     final String clockId = clock.getWorldClockId();
-                    if (clockId == null || !clockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+                    final String code = syncedWorldClockCode(clockId);
+                    if (code == null) {
                         continue;
                     }
-                    final String code = clockId.substring(WORLD_CLOCK_DB_PREFIX.length());
                     final String upgrade = placeholderUpgradeTimeZoneId(clock.getTimeZoneId(), code);
                     if (upgrade != null && !existingTimeZoneIds.contains(upgrade)) {
                         final String label = worldClockLabelForCode(code);
@@ -846,7 +912,47 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                         relabeled++;
                     }
                 }
+                // Rewrite sync-owned ids to the reported positions
+                // so the screen shows the watch's order. Two phases
+                // (delete every old row, then insert every copy):
+                // a swap of two cities makes each desired id the
+                // other's current id. Fields other than the id are
+                // copied as they are. Gated on a trustworthy report
+                // by reorderedSyncedWorldClockId, like deletion.
+                final List<nodomain.freeyourgadget.gadgetbridge.entities.WorldClock> reorderFrom =
+                        new ArrayList<>();
+                final List<String> reorderTo = new ArrayList<>();
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : survivors) {
+                    final String desiredId = reorderedSyncedWorldClockId(
+                            clock.getWorldClockId(), codes);
+                    if (desiredId != null) {
+                        reorderFrom.add(clock);
+                        reorderTo.add(desiredId);
+                    }
+                }
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : reorderFrom) {
+                    daoSession.delete(clock);
+                    existingIds.remove(clock.getWorldClockId());
+                }
+                for (int i = 0; i < reorderFrom.size(); i++) {
+                    final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock old =
+                            reorderFrom.get(i);
+                    final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock =
+                            new nodomain.freeyourgadget.gadgetbridge.entities.WorldClock();
+                    clock.setEnabled(old.getEnabled());
+                    clock.setTimeZoneId(old.getTimeZoneId());
+                    clock.setLabel(old.getLabel());
+                    clock.setCode(old.getCode());
+                    clock.setDeviceId(old.getDeviceId());
+                    clock.setUserId(old.getUserId());
+                    clock.setWorldClockId(reorderTo.get(i));
+                    DBHelper.store(clock);
+                    existingIds.add(reorderTo.get(i));
+                    reordered++;
+                }
+                int position = 0;
                 for (final String code : new java.util.LinkedHashSet<>(codes)) {
+                    final int codePosition = position++;
                     if (code == null || code.isEmpty()) {
                         continue;
                     }
@@ -854,8 +960,9 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                     if (timeZoneForWorldClockCode(code) == null) {
                         unmapped++;
                     }
-                    final String id = WORLD_CLOCK_DB_PREFIX + code;
-                    if (existingIds.contains(id) || existingTimeZoneIds.contains(timeZoneId)) {
+                    final String id = syncedWorldClockId(codePosition, code);
+                    if (existingIds.contains(id) || existingCodes.contains(code)
+                            || existingTimeZoneIds.contains(timeZoneId)) {
                         continue;
                     }
                     final String label = worldClockLabelForCode(code);
@@ -870,6 +977,7 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                     clock.setWorldClockId(id);
                     DBHelper.store(clock);
                     existingIds.add(id);
+                    existingCodes.add(code);
                     existingTimeZoneIds.add(timeZoneId);
                     added++;
                 }
@@ -877,11 +985,12 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
             // keptLocal rides along in the note when something else
             // changed; on its own it does not note every report.
             if (added > 0 || removed > 0 || unmapped > 0 || upgraded > 0
-                    || relabeled > 0) {
+                    || relabeled > 0 || reordered > 0) {
                 XiaomiConnectionDiagnostics.note("worldClocks synced added=" + added
                         + " removed=" + removed
                         + " unmapped=" + unmapped + " upgraded=" + upgraded
-                        + " relabeled=" + relabeled + " keptLocal=" + keptLocal);
+                        + " relabeled=" + relabeled + " reordered=" + reordered
+                        + " keptLocal=" + keptLocal);
             }
         } catch (final Exception e) {
             LOG.error("Error syncing world clocks to database", e);

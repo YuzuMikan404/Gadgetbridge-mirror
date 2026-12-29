@@ -856,7 +856,7 @@ public class XiaomiConnectionDiagnosticsTest {
     public void watchedUnknownSetIsExact() {
         final int[][] watched = {{17, 2}, {17, 3}, {17, 4}, {17, 5},
                 {17, 11}, {17, 13}, {17, 17}, {17, 18},
-                {7, 3}, {7, 4}, {2, 47}, {2, 59}, {20, 4}, {20, 7}, {20, 8},
+                {7, 3}, {7, 4}, {2, 25}, {2, 27}, {2, 34}, {2, 47}, {2, 59}, {20, 4}, {20, 7}, {20, 8},
                 {12, 0}, {12, 99}};
         for (final int[] pair : watched) {
             Assert.assertTrue(pair[0] + ":" + pair[1],
@@ -873,6 +873,25 @@ public class XiaomiConnectionDiagnosticsTest {
             Assert.assertFalse(pair[0] + ":" + pair[1],
                     XiaomiRobustnessPolicy.isWatchedUnknown(pair[0], pair[1]));
         }
+    }
+
+    @Test
+    public void unsent3EvidenceRoundTripAndBound() {
+        final XiaomiConnectionDiagnostics.Session s =
+                new XiaomiConnectionDiagnostics.Session();
+        s.unsent3Evidence = "1+1000 2:24 mode=1 start=7:0 end=23:0 unknownFields=0";
+        final XiaomiConnectionDiagnostics.Session back =
+                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
+        Assert.assertNotNull(back);
+        Assert.assertEquals(s.unsent3Evidence, back.unsent3Evidence);
+        // Merge keeps only the last 20 entries.
+        final StringBuilder many = new StringBuilder();
+        for (int i = 1; i <= 25; i++) {
+            if (i > 1) many.append(';');
+            many.append(i).append("+").append(i).append(" 2:28 count=1");
+        }
+        final String merged = XiaomiConnectionDiagnostics.mergeUnsent3("", many.toString());
+        Assert.assertEquals(20, merged.split(";").length);
     }
 
     @Test

@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsCustomizer;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsHandler;
@@ -54,6 +55,8 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPrefere
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileFetcher;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityFileId;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.activity.XiaomiActivityParser;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services.XiaomiHealthService;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services.XiaomiSystemService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services.XiaomiVibrationManager;
 import nodomain.freeyourgadget.gadgetbridge.util.FileUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.GB;
@@ -68,6 +71,20 @@ public class XiaomiSettingsCustomizer implements DeviceSpecificSettingsCustomize
 
     @Override
     public void customizeSettings(final DeviceSpecificSettingsHandler handler, final Prefs prefs, final String rootKey) {
+        // Settings-screen entry: re-read watch-side settings so changes
+        // made on the watch while connected show up here. Each service
+        // throttles and only sends GET commands it already sends.
+        // Guarded on initialized like the schedule screens (judicial
+        // audit 2026-12-29, point 5): issuing the GETs while
+        // unconnected/unauthenticated would queue them pre-auth and
+        // stamp the throttle marks, suppressing the refresh after
+        // connecting.
+        if (handler.getDevice() != null && handler.getDevice().isInitialized()) {
+            GBApplication.deviceService(handler.getDevice())
+                    .onSendConfiguration(XiaomiSystemService.PREF_LIVE_REFRESH);
+            GBApplication.deviceService(handler.getDevice())
+                    .onSendConfiguration(XiaomiHealthService.PREF_LIVE_REFRESH);
+        }
         final Preference reprocessActivityPref = handler.findPreference("reprocess_activity_files");
         if (reprocessActivityPref != null) {
             reprocessActivityPref.setOnPreferenceClickListener(preference -> {

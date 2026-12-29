@@ -100,7 +100,12 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     private static final Map<String, String> WORLD_CLOCK_CODES = new HashMap<String, String>() {{
         put("Europe/Lisbon", "C173");
         put("Australia/Sydney", "C151");
-        // TODO map everything. Only these two codes are evidenced; do not
+        // Evidenced on device 2026-12-29: the watch held Wellington
+        // and Sydney; Sydney resolved as C151 and the only other
+        // reported code was C325, so C325 is Wellington
+        // (Pacific/Auckland timezone, UTC+13 in NZ daylight time).
+        put("Pacific/Auckland", "C325");
+        // TODO map everything. Only these codes are evidenced; do not
         // guess codes for other timezones. Unmapped clocks abort the send
         // (see mapWorldClockCodes) instead of sending a partial list that
         // could replace the clocks configured on the watch.

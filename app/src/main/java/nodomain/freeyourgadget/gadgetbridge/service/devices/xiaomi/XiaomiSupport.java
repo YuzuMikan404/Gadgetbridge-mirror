@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEvent;
 import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventUpdatePreferences;
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
@@ -395,6 +396,36 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
                     && cmd.getSystem().getPower().getBattery().hasLevel()) {
                 XiaomiConnectionDiagnostics.onBatteryLevel();
             }
+        }
+    }
+
+    /**
+     * Screen-entry re-read for schedule items whose watch-side
+     * changes are not reliably announced while connected. Only
+     * the existing GET commands are re-sent, throttled per item
+     * in the schedule service; other keys keep the default
+     * no-op behaviour.
+     */
+    @Override
+    public void onReadConfiguration(final String config) {
+        if (config == null) {
+            return;
+        }
+        switch (config) {
+            case DeviceSettingsPreferenceConst.PREF_ALARMS:
+                scheduleService.refreshAlarms();
+                break;
+            case DeviceSettingsPreferenceConst.PREF_REMINDERS:
+                scheduleService.refreshReminders();
+                break;
+            case DeviceSettingsPreferenceConst.PREF_WORLD_CLOCKS:
+                scheduleService.refreshWorldClocks();
+                break;
+            case DeviceSettingsPreferenceConst.PREF_SLEEP_MODE_SCHEDULE_ENABLED:
+                scheduleService.refreshSleepMode();
+                break;
+            default:
+                break;
         }
     }
 

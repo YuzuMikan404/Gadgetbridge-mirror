@@ -49,6 +49,12 @@
         android:title="@string/debug_xiaomi_manual_workout_title" />
 
     <Preference
+        android:key="pref_debug_xiaomi_unsent3_marker"
+        android:persistent="false"
+        android:summary="@string/debug_xiaomi_unsent3_marker_summary"
+        android:title="@string/debug_xiaomi_unsent3_marker_title" />
+
+    <Preference
         android:key="pref_debug_xiaomi_report"
         android:persistent="false"
         android:title="@string/debug_xiaomi_report_title"

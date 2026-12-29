@@ -41,6 +41,7 @@ import java.util.List;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
+import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.adapter.GBAlarmListAdapter;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
 import nodomain.freeyourgadget.gadgetbridge.entities.Alarm;
@@ -82,6 +83,19 @@ public class ConfigureAlarms extends AbstractGBActivity {
         fab.setOnClickListener(v -> addAlarm());
 
         updateAlarmsFromDB();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Re-read from the watch on entry (throttled in the device
+        // support): changes made on the watch while connected are
+        // not reliably announced. The response updates the DB and
+        // broadcasts ACTION_SAVE_ALARMS, which reloads this list.
+        if (gbDevice != null && gbDevice.isInitialized()) {
+            GBApplication.deviceService(gbDevice)
+                    .onReadConfiguration(DeviceSettingsPreferenceConst.PREF_ALARMS);
+        }
     }
 
     @Override

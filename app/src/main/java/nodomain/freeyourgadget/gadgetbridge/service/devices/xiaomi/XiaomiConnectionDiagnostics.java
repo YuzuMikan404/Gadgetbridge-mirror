@@ -255,6 +255,8 @@ public final class XiaomiConnectionDiagnostics {
         public String capabilityRx = "";
         public String lastRequestTimes = "";
         public String outstandingRequests = "";
+        // Unsent-3 evidence: bounded seq entries "n+epochMs 2:24 mode=.. start=..", numeric skeleton only.
+        public String unsent3Evidence = "";
         public final Set<String> requests = new LinkedHashSet<>();
         public final Set<String> responses = new LinkedHashSet<>();
 
@@ -291,7 +293,8 @@ public final class XiaomiConnectionDiagnostics {
                     + "|" + sanitize(missingItems)
                     + "|" + sanitize(capabilityRx)
                     + "|" + sanitize(lastRequestTimes)
-                    + "|" + sanitize(outstandingRequests);
+                    + "|" + sanitize(outstandingRequests)
+                    + "|" + sanitize(unsent3Evidence);
         }
 
         static Session deserialize(final String line) {
@@ -388,6 +391,7 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 26) s.capabilityRx = p[26];
                 if (p.length > 27) s.lastRequestTimes = p[27];
                 if (p.length > 28) s.outstandingRequests = p[28];
+                if (p.length > 29) s.unsent3Evidence = p[29];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -540,6 +544,7 @@ public final class XiaomiConnectionDiagnostics {
         dst.emptyItems = mergeCounted(dst.emptyItems, src.emptyItems);
         dst.missingItems = mergeCounted(dst.missingItems, src.missingItems);
         dst.watchedUnknown = mergeCounted(dst.watchedUnknown, src.watchedUnknown);
+        dst.unsent3Evidence = mergeUnsent3(dst.unsent3Evidence, src.unsent3Evidence);
         dst.windowDroppedItems = mergeCounted(dst.windowDroppedItems, src.windowDroppedItems);
         dst.unhandled = mergeCsvUnion(dst.unhandled, src.unhandled, 300);
         dst.featKeys = mergeCsvUnion(dst.featKeys, src.featKeys, 600);
@@ -1898,6 +1903,55 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
+    /** Record-only evidence for the three not-sent items (DND sync,
+     * raise to wake, simple widgets) and their neighbours. Numeric
+     * skeleton only: subtype, mode/start/end, enabled flags and
+     * unknown-field counts. Never sends anything. Bounded to the
+     * last 20 entries, each stamped with a sequence number and
+     * wall-clock time so a watch-side operation can be matched. */
+    public static synchronized void onUnsent3Evidence(final int subtype, final String detail) {
+        onUnsent3Evidence(subtype, detail, System.currentTimeMillis());
+    }
+
+    static synchronized void onUnsent3Evidence(final int subtype, final String detail,
+                                               final long nowMs) {
+        final Session target = targetLocked();
+        final String clean = sanitize(detail).replace(";", ",");
+        final String[] old = target.unsent3Evidence.isEmpty()
+                ? new String[0] : target.unsent3Evidence.split(";");
+        final int seq = old.length == 0 ? 1 : seqOf(old[old.length - 1]) + 1;
+        final String entry = seq + "+" + nowMs + " 2:" + subtype + " " + clean;
+        final StringBuilder sb = new StringBuilder();
+        final int from = Math.max(0, old.length - 19);
+        for (int i = from; i < old.length; i++) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(old[i]);
+        }
+        if (sb.length() > 0) sb.append(';');
+        sb.append(entry);
+        target.unsent3Evidence = sb.toString();
+        event("unsent3 rx 2:" + subtype + " " + clean);
+        persistLocked();
+    }
+
+    private static int seqOf(final String entry) {
+        final int at = entry.indexOf('+');
+        if (at <= 0) return 0;
+        try { return Integer.parseInt(entry.substring(0, at)); }
+        catch (final NumberFormatException e) { return 0; }
+    }
+
+    static String mergeUnsent3(final String dst, final String src) {
+        final String[] a = (dst == null || dst.isEmpty()) ? new String[0] : dst.split(";");
+        final String[] b = (src == null || src.isEmpty()) ? new String[0] : src.split(";");
+        final StringBuilder sb = new StringBuilder();
+        final int total = a.length + b.length;
+        int skip = Math.max(0, total - 20);
+        for (final String e : a) { if (skip > 0) { skip--; continue; } if (sb.length()>0) sb.append(';'); sb.append(e); }
+        for (final String e : b) { if (skip > 0) { skip--; continue; } if (sb.length()>0) sb.append(';'); sb.append(e); }
+        return sb.toString();
+    }
+
     public static synchronized void onParseFailure() {
         targetLocked().parseFailures++;
         persistLocked();
@@ -2409,6 +2463,9 @@ public final class XiaomiConnectionDiagnostics {
                 .append(", simple widgets [").append(widgetsKey)
                 .append("] spontaneous=")
                 .append(hasSpontaneousRx(latest, widgetsKey) ? "yes" : "no")
+                .append('\n');
+        sb.append("  unsent3 evidence (record only, numeric skeleton, seq+epochMs): ")
+                .append(latest.unsent3Evidence.isEmpty() ? "none received" : latest.unsent3Evidence)
                 .append('\n');
         sb.append("  isCall reply test: sent=")
                 .append(latest.isCallTestSent > 0 ? "yes" : "no")

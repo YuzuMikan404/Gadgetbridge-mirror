@@ -95,6 +95,10 @@ public class XiaomiConnectionDiagnosticsTest {
         Assert.assertEquals(3, notSent);
         Assert.assertTrue(keys.contains(XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_BATTERY));
         Assert.assertTrue(keys.contains(XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_MISC_SETTING_GET));
+        // Vibration patterns: the existing screen already requests
+        // them, so the answer (or its absence) is tracked too.
+        Assert.assertTrue(keys.contains(XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_VIBRATION_PATTERNS_GET));
         // Unrelated traffic is not recorded.
         Assert.assertFalse(XiaomiConnectionDiagnostics.isTracked(7, 0));
         Assert.assertFalse(XiaomiConnectionDiagnostics.isTracked(18, 1));
@@ -856,7 +860,8 @@ public class XiaomiConnectionDiagnosticsTest {
     public void watchedUnknownSetIsExact() {
         final int[][] watched = {{17, 2}, {17, 3}, {17, 4}, {17, 5},
                 {17, 11}, {17, 13}, {17, 17}, {17, 18},
-                {7, 3}, {7, 4}, {2, 25}, {2, 27}, {2, 34}, {2, 47}, {2, 59}, {20, 4}, {20, 7}, {20, 8},
+                {7, 3}, {7, 4}, {2, 25}, {2, 27}, {2, 34}, {2, 47}, {2, 59},
+                {20, 4}, {20, 7}, {20, 8},
                 {12, 0}, {12, 99}};
         for (final int[] pair : watched) {
             Assert.assertTrue(pair[0] + ":" + pair[1],
@@ -868,7 +873,8 @@ public class XiaomiConnectionDiagnosticsTest {
         // schedule subtypes are recorded here.
         final int[][] notWatched = {{17, 0}, {17, 1}, {17, 6}, {17, 7},
                 {17, 8}, {17, 9}, {17, 10}, {17, 12}, {17, 14}, {17, 15},
-                {17, 16}, {7, 6}, {2, 1}, {20, 0}, {8, 29}};
+                {17, 16}, {7, 6}, {2, 1}, {2, 14}, {2, 23}, {2, 24}, {2, 28},
+                {20, 0}, {8, 29}};
         for (final int[] pair : notWatched) {
             Assert.assertFalse(pair[0] + ":" + pair[1],
                     XiaomiRobustnessPolicy.isWatchedUnknown(pair[0], pair[1]));
@@ -876,22 +882,81 @@ public class XiaomiConnectionDiagnosticsTest {
     }
 
     @Test
-    public void unsent3EvidenceRoundTripAndBound() {
-        final XiaomiConnectionDiagnostics.Session s =
-                new XiaomiConnectionDiagnostics.Session();
-        s.unsent3Evidence = "1+1000 2:24 mode=1 start=7:0 end=23:0 unknownFields=0";
-        final XiaomiConnectionDiagnostics.Session back =
-                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
-        Assert.assertNotNull(back);
-        Assert.assertEquals(s.unsent3Evidence, back.unsent3Evidence);
-        // Merge keeps only the last 20 entries.
+    public void unsent3EvidenceSeqBoundAndRoundTrip() {
+        // Sequence numbers and times are kept in order, repeats
+        // included; the bound keeps the newest entries.
+        String evidence = "";
+        for (int i = 0; i < 25; i++) {
+            evidence = XiaomiConnectionDiagnostics.appendUnsent3(
+                    evidence, 1000L + i, "2:24 mode=1 start=7:30 end=22:00 bytes=9");
+        }
+        final String[] entries = evidence.split(";");
+        Assert.assertEquals(XiaomiConnectionDiagnostics.UNSENT3_MAX_ENTRIES,
+                entries.length);
+        Assert.assertTrue(entries[0].startsWith("6+1005 "));
+        Assert.assertTrue(entries[entries.length - 1].startsWith("25+1024 "));
+        // Merging (pre-auth absorb) keeps order and the bound.
+        final String merged = XiaomiConnectionDiagnostics.mergeUnsent3(
+                "1+100 marker sdk=35", evidence);
+        Assert.assertEquals(XiaomiConnectionDiagnostics.UNSENT3_MAX_ENTRIES,
+                merged.split(";").length);
+        Assert.assertTrue(merged.endsWith(entries[entries.length - 1]));
+        Assert.assertEquals(evidence,
+                XiaomiConnectionDiagnostics.mergeUnsent3(evidence, ""));
+        Assert.assertEquals(evidence,
+                XiaomiConnectionDiagnostics.mergeUnsent3("", evidence));
+        // Even a single over-long side is trimmed to the bound.
         final StringBuilder many = new StringBuilder();
         for (int i = 1; i <= 25; i++) {
             if (i > 1) many.append(';');
-            many.append(i).append("+").append(i).append(" 2:28 count=1");
+            many.append(i).append('+').append(i).append(" 2:28 count=1");
         }
-        final String merged = XiaomiConnectionDiagnostics.mergeUnsent3("", many.toString());
-        Assert.assertEquals(20, merged.split(";").length);
+        Assert.assertEquals(XiaomiConnectionDiagnostics.UNSENT3_MAX_ENTRIES,
+                XiaomiConnectionDiagnostics.mergeUnsent3("", many.toString())
+                        .split(";").length);
+
+        // Recorded through the session, shown in the report and
+        // kept across serialize/deserialize; older records
+        // without the appended fields read as empty.
+        resetDiagnostics();
+        XiaomiConnectionDiagnostics.onConnectionAttempt();
+        Assert.assertTrue(XiaomiConnectionDiagnostics.onConnected(null));
+        XiaomiConnectionDiagnostics.onUnsent3Evidence(24,
+                "mode=1 start=7:30 end=22:00 bytes=9", 123456L);
+        XiaomiConnectionDiagnostics.onUnsent3Evidence(28,
+                "count=2 unk2=41 unk3=3 items=1:1:0:4/2:0:0:4 bytes=14", 123999L);
+        XiaomiConnectionDiagnostics.onLayoutSummary(
+                "displayItems count=12 disabled=2 inMore=3 settings=1 bytes=200 codes=a:1:0:1");
+        XiaomiConnectionDiagnostics.onLayoutSummary(
+                "widgetScreens count=2 isFullList=1 caps=absent bytes=50 screens=1:256:2");
+        XiaomiConnectionDiagnostics.onLayoutSummary(
+                "displayItems count=13 disabled=2 inMore=3 settings=1 bytes=210 codes=a:1:0:1");
+        final XiaomiConnectionDiagnostics.Session s =
+                XiaomiConnectionDiagnostics.sessions().get(0);
+        Assert.assertTrue(s.unsent3Evidence.contains("1+123456 2:24 mode=1"));
+        Assert.assertTrue(s.unsent3Evidence.contains("2+123999 2:28 count=2"));
+        // Both layout segments stay side by side; only the
+        // display-items segment was overwritten.
+        Assert.assertTrue(s.layoutSummary.contains("displayItems count=13"));
+        Assert.assertTrue(s.layoutSummary.contains("widgetScreens count=2"));
+        Assert.assertFalse(s.layoutSummary.contains("displayItems count=12"));
+        final String report = XiaomiConnectionDiagnostics.report();
+        Assert.assertTrue(report.contains("unsent3 evidence"));
+        Assert.assertTrue(report.contains("2:24 mode=1"));
+        Assert.assertTrue(report.contains("unsent3 neighbours watched"));
+        Assert.assertTrue(report.contains("layout summary (latest only)"));
+        final XiaomiConnectionDiagnostics.Session restored =
+                XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
+        Assert.assertNotNull(restored);
+        Assert.assertEquals(s.unsent3Evidence, restored.unsent3Evidence);
+        Assert.assertEquals(s.layoutSummary, restored.layoutSummary);
+        final XiaomiConnectionDiagnostics.Session old =
+                XiaomiConnectionDiagnostics.Session.deserialize(
+                        "1000000|600|2|0|3|auth|V2.2.111|M2351W1||2:1|2:1|0");
+        Assert.assertNotNull(old);
+        Assert.assertEquals("", old.unsent3Evidence);
+        Assert.assertEquals("", old.layoutSummary);
+        XiaomiConnectionDiagnostics.onDisconnected();
     }
 
     @Test
@@ -1240,6 +1305,12 @@ public class XiaomiConnectionDiagnosticsTest {
                 "responded with empty payload x2 (dropped; not counted"));
         Assert.assertTrue(report.contains("receive-only (not sent): DND sync [2:14] spontaneous=no"));
         Assert.assertTrue(report.contains("isCall reply test: sent=no"));
+        Assert.assertTrue(report.contains("camera remote [2:7]: not requested"));
+        Assert.assertTrue(report.contains("vibration patterns [2:46]: not requested"));
+        Assert.assertTrue(report.contains(
+                "watched unknown (record only, meaning unconfirmed):"
+                        + " call-control candidates [7:3]x0 [7:4]x0,"
+                        + " vibration preset/test [2:47]x0 [2:59]x0"));
         final XiaomiConnectionDiagnostics.Session back =
                 XiaomiConnectionDiagnostics.Session.deserialize(s.serialize());
         Assert.assertNotNull(back);

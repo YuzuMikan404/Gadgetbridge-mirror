@@ -17,6 +17,10 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services;
 
 import android.content.Context;
+import android.os.SystemClock;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.devices.xiaomi.XiaomiCoordinator;
@@ -27,7 +31,17 @@ import nodomain.freeyourgadget.gadgetbridge.util.Prefs;
 import nodomain.freeyourgadget.gadgetbridge.util.preferences.DevicePrefs;
 
 public abstract class AbstractXiaomiService {
+    // Live-change sweep: settings are fetched once at initialize(), so a
+    // change made on the watch while connected would otherwise stay
+    // invisible until reconnect. Re-fetching uses only GET commands this
+    // code already sends, throttled so opening the settings screen (or a
+    // burst of set acknowledgements) cannot flood the link.
+    static final long SETTINGS_REFRESH_THROTTLE_MS = 30_000L;
+    static final long SET_ACK_GET_THROTTLE_MS = 3_000L;
+
     private final XiaomiSupport mSupport;
+    private long lastSettingsRefreshMs = -SETTINGS_REFRESH_THROTTLE_MS;
+    private final Map<Integer, Long> lastSetAckGetMs = new HashMap<>();
 
     public AbstractXiaomiService(final XiaomiSupport support) {
         this.mSupport = support;
@@ -41,6 +55,36 @@ public abstract class AbstractXiaomiService {
 
     public void initialize() {
 
+    }
+
+    /** Stamp the settings fetch initialize() just performed. */
+    protected final void markSettingsFetched() {
+        lastSettingsRefreshMs = SystemClock.elapsedRealtime();
+    }
+
+    /** True at most once per throttle window; stamps when it returns true. */
+    protected final boolean shouldRefreshSettings() {
+        final long now = SystemClock.elapsedRealtime();
+        if (now - lastSettingsRefreshMs < SETTINGS_REFRESH_THROTTLE_MS) {
+            return false;
+        }
+        lastSettingsRefreshMs = now;
+        return true;
+    }
+
+    /**
+     * After a set-type command arrives (our own acknowledgement or a
+     * change pushed by the watch), re-read the value with the existing
+     * GET so stored preferences match the watch. Throttled per subtype.
+     */
+    protected final void requestGetAfterSet(final String label, final int commandType, final int getSubtype) {
+        final long now = SystemClock.elapsedRealtime();
+        final Long last = lastSetAckGetMs.get(getSubtype);
+        if (last != null && now - last < SET_ACK_GET_THROTTLE_MS) {
+            return;
+        }
+        lastSetAckGetMs.put(getSubtype, now);
+        getSupport().sendCommand(label, commandType, getSubtype);
     }
 
     public void dispose() {

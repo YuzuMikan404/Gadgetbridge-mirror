@@ -92,6 +92,10 @@ public class XiaomiHealthService extends AbstractXiaomiService {
 
     public static final int COMMAND_TYPE = 8;
 
+    // Action key: re-fetch the config GETs below when the device
+    // settings screen is opened (throttled in AbstractXiaomiService).
+    public static final String PREF_LIVE_REFRESH = "xiaomi_live_refresh_health";
+
     private static final int CMD_SET_USER_INFO = 0;
     private static final int CMD_ACTIVITY_FETCH_TODAY = 1;
     private static final int CMD_ACTIVITY_FETCH_PAST = 2;
@@ -211,9 +215,11 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_SPO2_SET:
                 LOG.debug("Got spo2 set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get spo2 config", COMMAND_TYPE, CMD_CONFIG_SPO2_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_HEART_RATE_SET:
                 LOG.debug("Got heart rate set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get heart rate config", COMMAND_TYPE, CMD_CONFIG_HEART_RATE_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_HEART_RATE_GET:
                 if (!(cmd.hasHealth() && cmd.getHealth().hasHeartRate())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -225,6 +231,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STANDING_REMINDER_SET:
                 LOG.debug("Got standing reminder set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get standing reminders config", COMMAND_TYPE, CMD_CONFIG_STANDING_REMINDER_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_GET:
                 if (!(cmd.hasHealth() && cmd.getHealth().hasStress())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -232,6 +239,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_STRESS_SET:
                 LOG.debug("Got stress set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get stress config", COMMAND_TYPE, CMD_CONFIG_STRESS_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_GET:
                 if (!(cmd.hasHealth() && cmd.getHealth().hasGoalNotification())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -239,6 +247,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOAL_NOTIFICATION_SET:
                 LOG.debug("Got goal notification set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get goal notification config", COMMAND_TYPE, CMD_CONFIG_GOAL_NOTIFICATION_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_GET:
                 if (!(cmd.hasHealth() && cmd.getHealth().hasGoalsConfig())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -246,6 +255,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_GOALS_SET:
                 LOG.debug("Got goals config set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get goals config", COMMAND_TYPE, CMD_CONFIG_GOALS_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_GET:
                 if (!(cmd.hasHealth() && cmd.getHealth().hasVitalityScore())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -253,6 +263,7 @@ public class XiaomiHealthService extends AbstractXiaomiService {
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CONFIG_VITALITY_SCORE_SET:
                 LOG.debug("Got vitality score set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get vitality score config", COMMAND_TYPE, CMD_CONFIG_VITALITY_SCORE_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WORKOUT_WATCH_STATUS:
                 handleWorkoutStatus(cmd.getHealth().getWorkoutStatusWatch());
@@ -307,6 +318,21 @@ public class XiaomiHealthService extends AbstractXiaomiService {
         getSupport().sendCommand("get goal notification config", COMMAND_TYPE, CMD_CONFIG_GOAL_NOTIFICATION_GET);
         getSupport().sendCommand("get goals config", COMMAND_TYPE, CMD_CONFIG_GOALS_GET);
         getSupport().sendCommand("get vitality score config", COMMAND_TYPE, CMD_CONFIG_VITALITY_SCORE_GET);
+        markSettingsFetched();
+    }
+
+    /** Re-fetch existing config GETs on settings-screen entry, throttled. */
+    private void refreshSettingsFromWatch() {
+        if (!shouldRefreshSettings()) {
+            return;
+        }
+        getSupport().sendCommand("get spo2 config", COMMAND_TYPE, CMD_CONFIG_SPO2_GET);
+        getSupport().sendCommand("get heart rate config", COMMAND_TYPE, CMD_CONFIG_HEART_RATE_GET);
+        getSupport().sendCommand("get standing reminders config", COMMAND_TYPE, CMD_CONFIG_STANDING_REMINDER_GET);
+        getSupport().sendCommand("get stress config", COMMAND_TYPE, CMD_CONFIG_STRESS_GET);
+        getSupport().sendCommand("get goal notification config", COMMAND_TYPE, CMD_CONFIG_GOAL_NOTIFICATION_GET);
+        getSupport().sendCommand("get goals config", COMMAND_TYPE, CMD_CONFIG_GOALS_GET);
+        getSupport().sendCommand("get vitality score config", COMMAND_TYPE, CMD_CONFIG_VITALITY_SCORE_GET);
     }
 
     @Override
@@ -322,6 +348,9 @@ public class XiaomiHealthService extends AbstractXiaomiService {
     @Override
     public boolean onSendConfiguration(final String config, final Prefs prefs) {
         switch (config) {
+            case PREF_LIVE_REFRESH:
+                refreshSettingsFromWatch();
+                return true;
             case ActivityUser.PREF_USER_HEIGHT_CM:
             case ActivityUser.PREF_USER_WEIGHT_KG:
             case ActivityUser.PREF_USER_DATE_OF_BIRTH:

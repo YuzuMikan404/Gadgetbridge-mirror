@@ -28,6 +28,7 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -44,6 +45,7 @@ import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
+import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.adapter.GBWorldClockListAdapter;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHandler;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
@@ -53,6 +55,7 @@ import nodomain.freeyourgadget.gadgetbridge.entities.Device;
 import nodomain.freeyourgadget.gadgetbridge.entities.User;
 import nodomain.freeyourgadget.gadgetbridge.entities.WorldClock;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.model.DeviceService;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 
 
@@ -65,6 +68,8 @@ public class ConfigureWorldClocks extends AbstractGBActivity {
     private GBDevice gbDevice;
 
     private BroadcastReceiver timeTickBroadcastReceiver;
+    private BroadcastReceiver worldClocksBroadcastReceiver;
+    private long lastSentToDeviceMs = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -136,6 +141,18 @@ public class ConfigureWorldClocks extends AbstractGBActivity {
         };
 
         ContextCompat.registerReceiver(this, timeTickBroadcastReceiver, new IntentFilter(Intent.ACTION_TIME_TICK), ContextCompat.RECEIVER_EXPORTED);
+
+        worldClocksBroadcastReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(final Context context, Intent intent) {
+                if (DeviceService.ACTION_SAVE_WORLD_CLOCKS.equals(intent.getAction())) {
+                    updateWorldClocksFromDB();
+                }
+            }
+        };
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+                worldClocksBroadcastReceiver,
+                new IntentFilter(DeviceService.ACTION_SAVE_WORLD_CLOCKS));
     }
 
     @Override
@@ -145,13 +162,27 @@ public class ConfigureWorldClocks extends AbstractGBActivity {
         if (timeTickBroadcastReceiver != null) {
             unregisterReceiver(timeTickBroadcastReceiver);
         }
+        if (worldClocksBroadcastReceiver != null) {
+            LocalBroadcastManager.getInstance(this)
+                    .unregisterReceiver(worldClocksBroadcastReceiver);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // Refresh to update the current time on each clock
-        mGBWorldClockListAdapter.notifyDataSetChanged();
+        // Reload from the DB (it may have been synced while this
+        // screen was in the background) and re-read from the watch
+        // on entry, throttled in the device support. Right after
+        // our own send (returning from the editor) the re-read is
+        // skipped once, so a not-yet-applied list cannot resurrect
+        // a just-deleted city.
+        updateWorldClocksFromDB();
+        if (gbDevice != null && gbDevice.isInitialized()
+                && System.currentTimeMillis() - lastSentToDeviceMs > 5_000L) {
+            GBApplication.deviceService(gbDevice)
+                    .onReadConfiguration(DeviceSettingsPreferenceConst.PREF_WORLD_CLOCKS);
+        }
     }
 
     @Override
@@ -216,6 +247,7 @@ public class ConfigureWorldClocks extends AbstractGBActivity {
     }
 
     public void sendWorldClocksToDevice() {
+        lastSentToDeviceMs = System.currentTimeMillis();
         if (gbDevice.isInitialized()) {
             GBApplication.deviceService(gbDevice).onSetWorldClocks(mGBWorldClockListAdapter.getWorldClockList());
         }

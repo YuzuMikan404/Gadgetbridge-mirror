@@ -1001,7 +1001,8 @@ public final class XiaomiRobustnessPolicy {
                     || subtype == 5 || subtype == 11 || subtype == 13
                     || subtype == 17 || subtype == 18;
             case 7: return subtype == 3 || subtype == 4;
-            case 2: return subtype == 47 || subtype == 59;
+            case 2: return subtype == 25 || subtype == 27 || subtype == 34
+                    || subtype == 47 || subtype == 59;
             case 20: return subtype == 4 || subtype == 7 || subtype == 8;
             default: return false;
         }

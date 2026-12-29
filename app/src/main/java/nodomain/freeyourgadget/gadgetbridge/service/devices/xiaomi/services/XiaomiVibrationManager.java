@@ -41,7 +41,7 @@ import nodomain.freeyourgadget.gadgetbridge.util.preferences.DevicePrefs;
 public final class XiaomiVibrationManager {
     private static final Logger LOG = LoggerFactory.getLogger(XiaomiVibrationManager.class);
 
-    public static final int CMD_GET = 46;
+    public static final int CMD_GET = XiaomiSystemService.CMD_VIBRATION_PATTERNS_GET;
     public static final int CMD_ADD = 58;
     public static final int CMD_REMOVE = 61;
 
@@ -103,14 +103,49 @@ public final class XiaomiVibrationManager {
         LOG.info("[vibration] response: {} notification types, {} custom patterns",
                 vibrationPatterns.getNotificationTypeCount(), vibrationPatterns.getCustomVibrationPatternCount());
 
-        // a partial response (the echo after add/remove) lacks the mapping; don't clobber the cache
-        if (vibrationPatterns.getNotificationTypeCount() == 0) {
-            LOG.info("[vibration] ignoring partial response (no notification types)");
+        // A partial response (the echo after add/remove) lacks the
+        // type mapping. Merge instead of dropping it whole: the
+        // custom patterns it carries are still evidence the watch
+        // answered, and on a model whose GET returns patterns
+        // without a mapping the screen would otherwise stay empty
+        // forever. The cached mapping is kept; an entirely empty
+        // response still changes nothing.
+        final XiaomiSystem.VibrationPatterns existing =
+                parseVibrationPatterns(prefs().getString(PREF_PATTERNS, null));
+        final XiaomiSystem.VibrationPatterns merged =
+                mergePatterns(existing, vibrationPatterns);
+        if (merged == null) {
+            LOG.info("[vibration] ignoring empty response");
             return;
         }
 
         support.evaluateGBDeviceEvent(new GBDeviceEventUpdatePreferences()
-                .withPreference(PREF_PATTERNS, GB.hexdump(vibrationPatterns.toByteArray())));
+                .withPreference(PREF_PATTERNS, GB.hexdump(merged.toByteArray())));
+    }
+
+    /**
+     * Merge a patterns response into the cache. A response with a
+     * type mapping replaces the cache whole. A response with only
+     * custom patterns keeps the cached mapping (and unknown2) and
+     * takes the new pattern list. An empty response returns null:
+     * it proves nothing and must not erase the cache.
+     */
+    static XiaomiSystem.VibrationPatterns mergePatterns(
+            final XiaomiSystem.VibrationPatterns existing,
+            final XiaomiSystem.VibrationPatterns incoming) {
+        if (incoming.getNotificationTypeCount() > 0) {
+            return incoming;
+        }
+        if (incoming.getCustomVibrationPatternCount() == 0) {
+            return null;
+        }
+        final XiaomiSystem.VibrationPatterns.Builder merged = existing.toBuilder()
+                .clearCustomVibrationPattern()
+                .addAllCustomVibrationPattern(incoming.getCustomVibrationPatternList());
+        if (incoming.hasUnknown2()) {
+            merged.setUnknown2(incoming.getUnknown2());
+        }
+        return merged.build();
     }
 
     private void addPattern() {

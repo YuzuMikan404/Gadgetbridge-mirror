@@ -69,6 +69,11 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     public static final int CMD_NOTIFICATION_SEND = 0;
     public static final int CMD_NOTIFICATION_DISMISS = 1;
     public static final int CMD_CALL_REJECT = 2;
+    // Meaning unconfirmed (call answer/end are candidates only):
+    // watched and counted in diagnostics if the watch sends them,
+    // never acted on and never sent by this code.
+    public static final int CMD_UNKNOWN_3 = 3;
+    public static final int CMD_UNKNOWN_4 = 4;
     public static final int CMD_CALL_IGNORE = 5;
     public static final int CMD_SCREEN_ON_ON_NOTIFICATIONS_GET = 6;
     public static final int CMD_SCREEN_ON_ON_NOTIFICATIONS_SET = 7;

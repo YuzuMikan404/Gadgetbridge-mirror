@@ -534,19 +534,17 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     }
 
     public void handleWorldClocks(final nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.WorldClocks worldClocks) {
-        // Count only in the log; the code list itself is shown
-        // on the debug screen only and is not logged, so a
-        // shared log does not carry the configured clocks.
-        LOG.info("Got {} world clocks", worldClocks.getWorldClockCount());
-        // Count only in the diagnostics record; the configured cities
-        // themselves are not recorded.
-        XiaomiConnectionDiagnostics.note("worldClocks count=" + worldClocks.getWorldClockCount());
-        // Codes are shown on the debug screen only (memory, never
-        // persisted or shared) so a clock added on the watch can
-        // evidence its code city by city. Unmapped cities are
+        // Codes only (no personal data): output the full list to
+        // the log and the shared diagnostics in one go, so adding
+        // cities on the watch and sharing diagnostics once evidences
+        // every code for the mapping table. Unmapped cities are
         // never guessed; the send abort stays until evidenced.
+        LOG.info("Got {} world clocks: {}", worldClocks.getWorldClockCount(),
+                worldClocks.getWorldClockList());
+        XiaomiConnectionDiagnostics.note("worldClocks count=" + worldClocks.getWorldClockCount()
+                + " codes=" + worldClocks.getWorldClockList());
         XiaomiConnectionDiagnostics.onWorldClockCodesObservation(
-                "World clock codes reported by the watch (screen only): "
+                "World clock codes reported by the watch: "
                         + worldClocks.getWorldClockList());
         syncWorldClocksToDb(worldClocks.getWorldClockList());
     }

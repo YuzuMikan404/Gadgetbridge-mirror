@@ -45,6 +45,7 @@ import java.util.UUID;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
+import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.adapter.GBReminderListAdapter;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHandler;
 import nodomain.freeyourgadget.gadgetbridge.database.DBHelper;
@@ -131,6 +132,18 @@ public class ConfigureReminders extends AbstractGBActivity {
                 configureReminder(reminder);
             }
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateRemindersFromDB();
+        // Re-read from the watch on entry (throttled in the device
+        // support); the response broadcasts ACTION_SAVE_REMINDERS.
+        if (gbDevice != null && gbDevice.isInitialized()) {
+            GBApplication.deviceService(gbDevice)
+                    .onReadConfiguration(DeviceSettingsPreferenceConst.PREF_REMINDERS);
+        }
     }
 
     @Override

@@ -108,41 +108,6 @@ public class DailySummaryParser extends XiaomiActivityParser {
         if (sample == null) {
             return false;
         }
-        // Presence only, never the value: whether the standing bitmap
-        // (slot 12) is reported by this model at all. There is no
-        // consumer of the stored standing value yet; a display is only
-        // added once presence is confirmed on the device.
-        XiaomiConnectionDiagnostics.onStandingChecked(sample.getStanding() != null);
-        if (sample.getStanding() != null) {
-            // Screen-only display of the standing hours; the value
-            // itself is not persisted in diagnostics or shared.
-            XiaomiConnectionDiagnostics.onStandingObservation(
-                    "Standing hours (screen only): "
-                            + nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
-                                    .XiaomiRobustnessPolicy.standingHours(sample.getStanding())
-                            + " h in the latest daily summary");
-        }
-        XiaomiConnectionDiagnostics.note(
-                "standingData present=" + (sample.getStanding() != null));
-        // Presence only (never values) for daily-summary fields that
-        // are persisted but have no display consumer yet, so the next
-        // display decision rests on which fields this model reports.
-        XiaomiConnectionDiagnostics.note("dailySummaryFields"
-                + " hrResting=" + (sample.getHrResting() != null)
-                + " hrMax=" + (sample.getHrMax() != null)
-                + " hrMin=" + (sample.getHrMin() != null)
-                + " hrAvg=" + (sample.getHrAvg() != null)
-                + " stressAvg=" + (sample.getStressAvg() != null)
-                + " stressMax=" + (sample.getStressMax() != null)
-                + " stressMin=" + (sample.getStressMin() != null)
-                + " standing=" + (sample.getStanding() != null)
-                + " recoveryHours=" + (sample.getRecoveryHours() != null)
-                + " spo2Max=" + (sample.getSpo2Max() != null)
-                + " spo2Min=" + (sample.getSpo2Min() != null)
-                + " spo2Avg=" + (sample.getSpo2Avg() != null)
-                + " trainingLoadDay=" + (sample.getTrainingLoadDay() != null)
-                + " vitalityCurrent=" + (sample.getVitalityCurrent() != null));
-
         LOG.debug("Persisting 1 daily summary sample");
 
         try (DBHandler handler = GBApplication.acquireDB()) {
@@ -152,6 +117,61 @@ public class DailySummaryParser extends XiaomiActivityParser {
             if (!sampleProvider.persistSamples(sample, context)) {
                 return false;
             }
+
+            // Diagnostics are recorded only after the summary
+            // is stored, so a failed save does not leave a
+            // "checked / present" record for a day that was
+            // not kept (judicial audit 2026-12-29, point 5).
+            // Presence only, never the value: whether the
+            // standing bitmap (slot 12) is reported by this
+            // model at all. There is no consumer of the stored
+            // standing value yet; a display is only added once
+            // presence is confirmed on the device.
+            XiaomiConnectionDiagnostics.onStandingChecked(sample.getStanding() != null);
+            if (sample.getStanding() != null) {
+                // Screen-only display of the standing hours; the
+                // value itself is not persisted in diagnostics
+                // or shared. Summary date included (screen only,
+                // like the hours) so the value can be compared
+                // with the watch display for the same day before
+                // any main-UI promotion. The date is the
+                // sample's own timezone day, not the phone's.
+                final String summaryDate =
+                        nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                                .XiaomiRobustnessPolicy.summaryDate(
+                                        sample.getTimestamp(),
+                                        fileId.getTimezone());
+                XiaomiConnectionDiagnostics.onStandingObservation(
+                        "Standing hours (screen only): "
+                                + nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                                        .XiaomiRobustnessPolicy.standingHours(sample.getStanding())
+                                + " h in the daily summary for "
+                                + (summaryDate.isEmpty()
+                                        ? "an unknown date (implausible sample timezone)"
+                                        : summaryDate),
+                        sample.getTimestamp());
+            }
+            XiaomiConnectionDiagnostics.note(
+                    "standingData present=" + (sample.getStanding() != null));
+            // Presence only (never values) for daily-summary
+            // fields that are persisted but have no display
+            // consumer yet, so the next display decision rests
+            // on which fields this model reports.
+            XiaomiConnectionDiagnostics.note("dailySummaryFields"
+                    + " hrResting=" + (sample.getHrResting() != null)
+                    + " hrMax=" + (sample.getHrMax() != null)
+                    + " hrMin=" + (sample.getHrMin() != null)
+                    + " hrAvg=" + (sample.getHrAvg() != null)
+                    + " stressAvg=" + (sample.getStressAvg() != null)
+                    + " stressMax=" + (sample.getStressMax() != null)
+                    + " stressMin=" + (sample.getStressMin() != null)
+                    + " standing=" + (sample.getStanding() != null)
+                    + " recoveryHours=" + (sample.getRecoveryHours() != null)
+                    + " spo2Max=" + (sample.getSpo2Max() != null)
+                    + " spo2Min=" + (sample.getSpo2Min() != null)
+                    + " spo2Avg=" + (sample.getSpo2Avg() != null)
+                    + " trainingLoadDay=" + (sample.getTrainingLoadDay() != null)
+                    + " vitalityCurrent=" + (sample.getVitalityCurrent() != null));
 
             return persistTrainingLoad(context, device, session, sample);
         } catch (final Exception e) {

@@ -69,13 +69,16 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
             XiaomiRobustnessPolicy.validManualBloodPressure(it)
         }
         manualPreference(PREF_MANUAL_CYCLE, XiaomiConnectionDiagnostics.MANUAL_CYCLE_START) {
-            XiaomiRobustnessPolicy.validManualDate(it)
+            // A future start date is rejected; elapsed days are
+            // shown on this screen only, with no prediction.
+            XiaomiRobustnessPolicy.cycleElapsedDays(
+                it, java.time.LocalDate.now().toString()) >= 0
         }
         manualPreference(PREF_MANUAL_TRAVEL, XiaomiConnectionDiagnostics.MANUAL_TRAVEL_MINUTES) {
             XiaomiRobustnessPolicy.validManualTravelMinutes(it)
         }
         manualPreference(PREF_MANUAL_WORKOUT, XiaomiConnectionDiagnostics.MANUAL_WORKOUT_MEMO) {
-            it.length <= 80
+            XiaomiRobustnessPolicy.validManualWorkoutMemo(it)
         }
 
         onClick(PREF_CLEAR) {

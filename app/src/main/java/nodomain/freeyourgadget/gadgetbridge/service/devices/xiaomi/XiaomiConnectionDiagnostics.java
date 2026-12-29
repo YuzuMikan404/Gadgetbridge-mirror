@@ -111,6 +111,10 @@ public final class XiaomiConnectionDiagnostics {
             new Capability("Widget screens", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_WIDGET_SCREENS_GET, Mode.EXISTING),
             new Capability("Widget parts", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_WIDGET_PARTS_GET, Mode.EXISTING),
             new Capability("Device state", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_DEVICE_STATE_GET, Mode.EXISTING),
+            // Requested by the existing vibration-patterns screen on
+            // entry/refresh, not by the init burst: "not requested"
+            // only means that screen was not opened this connection.
+            new Capability("Vibration patterns", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_VIBRATION_PATTERNS_GET, Mode.EXISTING),
             new Capability("Screen on on notifications", XiaomiNotificationService.COMMAND_TYPE, XiaomiNotificationService.CMD_SCREEN_ON_ON_NOTIFICATIONS_GET, Mode.EXISTING),
             new Capability("Canned messages", XiaomiNotificationService.COMMAND_TYPE, XiaomiNotificationService.CMD_CANNED_MESSAGES_GET, Mode.EXISTING),
             new Capability("SpO2 config", XiaomiHealthService.COMMAND_TYPE, XiaomiHealthService.CMD_CONFIG_SPO2_GET, Mode.EXISTING),
@@ -255,8 +259,18 @@ public final class XiaomiConnectionDiagnostics {
         public String capabilityRx = "";
         public String lastRequestTimes = "";
         public String outstandingRequests = "";
-        // Unsent-3 evidence: bounded seq entries "n+epochMs 2:24 mode=.. start=..", numeric skeleton only.
+        // Record-only evidence for the three not-sent items (DND
+        // sync, raise to wake, simple widgets) and their
+        // neighbours: bounded entries "seq+epochMs 2:subtype
+        // detail" (marker entries read "seq+epochMs marker
+        // detail"), numeric skeleton only, so a watch-side
+        // operation can be matched to what arrived, in order.
         public String unsent3Evidence = "";
+        // Latest display-items / widget-screens summary only
+        // (counts, layouts and app codes; overwritten, never
+        // appended, so layout refreshes cannot crowd the
+        // evidence list above out of its bound).
+        public String layoutSummary = "";
         public final Set<String> requests = new LinkedHashSet<>();
         public final Set<String> responses = new LinkedHashSet<>();
 
@@ -294,7 +308,8 @@ public final class XiaomiConnectionDiagnostics {
                     + "|" + sanitize(capabilityRx)
                     + "|" + sanitize(lastRequestTimes)
                     + "|" + sanitize(outstandingRequests)
-                    + "|" + sanitize(unsent3Evidence);
+                    + "|" + sanitize(unsent3Evidence)
+                    + "|" + sanitize(layoutSummary);
         }
 
         static Session deserialize(final String line) {
@@ -392,6 +407,7 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 27) s.lastRequestTimes = p[27];
                 if (p.length > 28) s.outstandingRequests = p[28];
                 if (p.length > 29) s.unsent3Evidence = p[29];
+                if (p.length > 30) s.layoutSummary = p[30];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -545,6 +561,7 @@ public final class XiaomiConnectionDiagnostics {
         dst.missingItems = mergeCounted(dst.missingItems, src.missingItems);
         dst.watchedUnknown = mergeCounted(dst.watchedUnknown, src.watchedUnknown);
         dst.unsent3Evidence = mergeUnsent3(dst.unsent3Evidence, src.unsent3Evidence);
+        if (dst.layoutSummary.isEmpty()) dst.layoutSummary = src.layoutSummary;
         dst.windowDroppedItems = mergeCounted(dst.windowDroppedItems, src.windowDroppedItems);
         dst.unhandled = mergeCsvUnion(dst.unhandled, src.unhandled, 300);
         dst.featKeys = mergeCsvUnion(dst.featKeys, src.featKeys, 600);
@@ -1903,12 +1920,19 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
-    /** Record-only evidence for the three not-sent items (DND sync,
-     * raise to wake, simple widgets) and their neighbours. Numeric
-     * skeleton only: subtype, mode/start/end, enabled flags and
-     * unknown-field counts. Never sends anything. Bounded to the
-     * last 20 entries, each stamped with a sequence number and
-     * wall-clock time so a watch-side operation can be matched. */
+    /** Bounded evidence entries kept per session. */
+    static final int UNSENT3_MAX_ENTRIES = 20;
+
+    /**
+     * Record-only evidence for the three not-sent items and their
+     * neighbours (system subtypes 14/15/23/24/25/27/28/34/42).
+     * Numeric skeleton only: subtype, mode/start/end, enabled
+     * flags and unknown-field numbers with counts; never a name,
+     * title or text, and nothing is sent in return. Each entry
+     * carries a sequence number and wall-clock time so a
+     * watch-side operation (see the marker below) can be matched
+     * to what arrived, in order, including repeats.
+     */
     public static synchronized void onUnsent3Evidence(final int subtype, final String detail) {
         onUnsent3Evidence(subtype, detail, System.currentTimeMillis());
     }
@@ -1916,39 +1940,107 @@ public final class XiaomiConnectionDiagnostics {
     static synchronized void onUnsent3Evidence(final int subtype, final String detail,
                                                final long nowMs) {
         final Session target = targetLocked();
-        final String clean = sanitize(detail).replace(";", ",");
-        final String[] old = target.unsent3Evidence.isEmpty()
-                ? new String[0] : target.unsent3Evidence.split(";");
-        final int seq = old.length == 0 ? 1 : seqOf(old[old.length - 1]) + 1;
-        final String entry = seq + "+" + nowMs + " 2:" + subtype + " " + clean;
+        final String clean = sanitize(detail).replace(";", ",").replace("|", "/");
+        final String label = subtype < 0 ? "phone" : "2:" + subtype;
+        target.unsent3Evidence = appendUnsent3(target.unsent3Evidence,
+                nowMs, label + " " + clean);
+        event("unsent3 rx " + label + " " + clean);
+        persistLocked();
+    }
+
+    /** Operation marker tapped on the diagnostics screen just
+     * before changing a setting on the watch, so the evidence
+     * entries after it can be attributed to that operation.
+     * Record only; the detail is a fixed numeric snapshot. */
+    public static synchronized void onUnsent3Marker(final String detail) {
+        final Session target = targetLocked();
+        final String clean = sanitize(detail).replace(";", ",").replace("|", "/");
+        target.unsent3Evidence = appendUnsent3(target.unsent3Evidence,
+                System.currentTimeMillis(), "marker " + clean);
+        event("unsent3 marker " + clean);
+        persistLocked();
+    }
+
+    /** Latest display-items / widget-screens summary (record
+     * only). Each segment (starting "displayItems" or
+     * "widgetScreens") overwrites only itself, so both stay
+     * side by side; kept apart from the evidence list so
+     * routine layout refreshes cannot evict unsent-3 entries. */
+    public static synchronized void onLayoutSummary(final String segment) {
+        final Session target = targetLocked();
+        target.layoutSummary = mergeLayoutSummary(target.layoutSummary,
+                sanitize(segment).replace(";", ",").replace("|", "/"));
+        persistLocked();
+    }
+
+    static String mergeLayoutSummary(final String existing, final String segment) {
+        if (segment == null || segment.isEmpty()) {
+            return existing == null ? "" : existing;
+        }
+        final String key = segment.split(" ", 2)[0];
         final StringBuilder sb = new StringBuilder();
-        final int from = Math.max(0, old.length - 19);
+        boolean replaced = false;
+        if (existing != null && !existing.isEmpty()) {
+            for (final String part : existing.split(" ;; ")) {
+                if (sb.length() > 0) sb.append(" ;; ");
+                if (part.startsWith(key + " ")) {
+                    sb.append(segment);
+                    replaced = true;
+                } else {
+                    sb.append(part);
+                }
+            }
+        }
+        if (!replaced) {
+            if (sb.length() > 0) sb.append(" ;; ");
+            sb.append(segment);
+        }
+        return sb.toString();
+    }
+
+    static String appendUnsent3(final String existing, final long nowMs,
+                                final String what) {
+        final String[] old = existing == null || existing.isEmpty()
+                ? new String[0] : existing.split(";");
+        int seq = 1;
+        if (old.length > 0) {
+            final int at = old[old.length - 1].indexOf('+');
+            if (at > 0) {
+                try {
+                    seq = Integer.parseInt(old[old.length - 1].substring(0, at)) + 1;
+                } catch (final NumberFormatException e) {
+                    seq = old.length + 1;
+                }
+            }
+        }
+        final StringBuilder sb = new StringBuilder();
+        final int from = Math.max(0, old.length - (UNSENT3_MAX_ENTRIES - 1));
         for (int i = from; i < old.length; i++) {
             if (sb.length() > 0) sb.append(';');
             sb.append(old[i]);
         }
         if (sb.length() > 0) sb.append(';');
-        sb.append(entry);
-        target.unsent3Evidence = sb.toString();
-        event("unsent3 rx 2:" + subtype + " " + clean);
-        persistLocked();
-    }
-
-    private static int seqOf(final String entry) {
-        final int at = entry.indexOf('+');
-        if (at <= 0) return 0;
-        try { return Integer.parseInt(entry.substring(0, at)); }
-        catch (final NumberFormatException e) { return 0; }
+        sb.append(seq).append('+').append(nowMs).append(' ').append(what);
+        return sb.toString();
     }
 
     static String mergeUnsent3(final String dst, final String src) {
-        final String[] a = (dst == null || dst.isEmpty()) ? new String[0] : dst.split(";");
-        final String[] b = (src == null || src.isEmpty()) ? new String[0] : src.split(";");
+        final String[] a = dst == null || dst.isEmpty()
+                ? new String[0] : dst.split(";");
+        final String[] b = src == null || src.isEmpty()
+                ? new String[0] : src.split(";");
         final StringBuilder sb = new StringBuilder();
-        final int total = a.length + b.length;
-        int skip = Math.max(0, total - 20);
-        for (final String e : a) { if (skip > 0) { skip--; continue; } if (sb.length()>0) sb.append(';'); sb.append(e); }
-        for (final String e : b) { if (skip > 0) { skip--; continue; } if (sb.length()>0) sb.append(';'); sb.append(e); }
+        int skip = Math.max(0, a.length + b.length - UNSENT3_MAX_ENTRIES);
+        for (final String e : a) {
+            if (skip > 0) { skip--; continue; }
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e);
+        }
+        for (final String e : b) {
+            if (skip > 0) { skip--; continue; }
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e);
+        }
         return sb.toString();
     }
 
@@ -2464,8 +2556,69 @@ public final class XiaomiConnectionDiagnostics {
                 .append("] spontaneous=")
                 .append(hasSpontaneousRx(latest, widgetsKey) ? "yes" : "no")
                 .append('\n');
-        sb.append("  unsent3 evidence (record only, numeric skeleton, seq+epochMs): ")
-                .append(latest.unsent3Evidence.isEmpty() ? "none received" : latest.unsent3Evidence)
+        sb.append("  unsent3 neighbours watched (counted on every path,")
+                .append(" incl. pre-auth): raise set [2:25] x")
+                .append(countedCount(latest.watchedUnknown, "2:25"))
+                .append(", simple widgets set [2:27] x")
+                .append(countedCount(latest.watchedUnknown, "2:27"))
+                .append(", DND status [2:34] x")
+                .append(countedCount(latest.watchedUnknown, "2:34"))
+                .append('\n');
+        sb.append("  unsent3 evidence (record only, numeric skeleton,")
+                .append(" seq+epochMs): ")
+                .append(latest.unsent3Evidence.isEmpty()
+                        ? "none received" : latest.unsent3Evidence)
+                .append('\n');
+        sb.append("  layout summary (latest only): ")
+                .append(latest.layoutSummary.isEmpty()
+                        ? "not reported" : latest.layoutSummary)
+                .append('\n');
+        // Camera shutter, call answer/end and vibration preset/test
+        // have no evidenced watch path yet: the toggle/GET answers
+        // and the watched-unknown counts are the evidence, gathered
+        // in one share. Meanings of the unknown subtypes stay
+        // unconfirmed; nothing here is sent or acted on.
+        final String cameraKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_CAMERA_REMOTE_GET;
+        final String vibrationKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_VIBRATION_PATTERNS_GET;
+        sb.append("  camera remote [").append(cameraKey).append("]: ")
+                .append(latest.responses.contains(cameraKey) ? "responded"
+                        : latest.requests.contains(cameraKey)
+                                ? "requested, no response yet" : "not requested")
+                .append("; vibration patterns [").append(vibrationKey).append("]: ")
+                .append(latest.responses.contains(vibrationKey) ? "responded"
+                        : latest.requests.contains(vibrationKey)
+                                ? "requested, no response yet (open the vibration"
+                                        + " patterns screen once to request it)"
+                                : "not requested (open the vibration patterns"
+                                        + " screen once to request it)")
+                .append('\n');
+        sb.append("  watched unknown (record only, meaning unconfirmed):")
+                .append(" call-control candidates [")
+                .append(XiaomiNotificationService.COMMAND_TYPE).append(':')
+                .append(XiaomiNotificationService.CMD_UNKNOWN_3).append("]x")
+                .append(countedCount(latest.watchedUnknown,
+                        XiaomiNotificationService.COMMAND_TYPE + ":"
+                                + XiaomiNotificationService.CMD_UNKNOWN_3))
+                .append(" [")
+                .append(XiaomiNotificationService.COMMAND_TYPE).append(':')
+                .append(XiaomiNotificationService.CMD_UNKNOWN_4).append("]x")
+                .append(countedCount(latest.watchedUnknown,
+                        XiaomiNotificationService.COMMAND_TYPE + ":"
+                                + XiaomiNotificationService.CMD_UNKNOWN_4))
+                .append(", vibration preset/test [")
+                .append(XiaomiSystemService.COMMAND_TYPE).append(':')
+                .append(XiaomiSystemService.CMD_VIBRATION_SET_PRESET).append("]x")
+                .append(countedCount(latest.watchedUnknown,
+                        XiaomiSystemService.COMMAND_TYPE + ":"
+                                + XiaomiSystemService.CMD_VIBRATION_SET_PRESET))
+                .append(" [")
+                .append(XiaomiSystemService.COMMAND_TYPE).append(':')
+                .append(XiaomiSystemService.CMD_VIBRATION_TEST).append("]x")
+                .append(countedCount(latest.watchedUnknown,
+                        XiaomiSystemService.COMMAND_TYPE + ":"
+                                + XiaomiSystemService.CMD_VIBRATION_TEST))
                 .append('\n');
         sb.append("  isCall reply test: sent=")
                 .append(latest.isCallTestSent > 0 ? "yes" : "no")
@@ -2505,6 +2658,13 @@ public final class XiaomiConnectionDiagnostics {
         sb.append("  phone alarm: the next phone alarm is shown on this screen"
                 + " only; watch alarms are counted above. Nothing is overwritten"
                 + " on the watch.\n");
+        sb.append("  camera shutter / call answer or end / vibration:")
+                .append(" with camera remote on, press the watch shutter")
+                .append(" once; during one real incoming call, answer or")
+                .append(" end it from the watch once; open the vibration")
+                .append(" patterns screen once. The counts above then show")
+                .append(" what the watch sent on its own; unknown subtypes")
+                .append(" are recorded, never acted on.\n");
         sb.append("  companion pairing: association count is shown on this screen"
                 + " only; pair from the device list if the warning is shown.\n");
         sb.append("\nCapability responses (latest connection)\n");

@@ -108,6 +108,10 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     public static final int CMD_SIMPLE_WIDGETS_GET = 28;
     public static final int CMD_DEVICE_STATE = 79;
 
+    // Action key: re-fetch the settings below when the device settings
+    // screen is opened (throttled in AbstractXiaomiService).
+    public static final String PREF_LIVE_REFRESH = "xiaomi_live_refresh_system";
+
     // Not null if we're installing a firmware
     private XiaomiFWHelper fwHelper = null;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -158,6 +162,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().sendCommand("get widgets", COMMAND_TYPE, CMD_WIDGET_SCREENS_GET);
         getSupport().sendCommand("get widget parts", COMMAND_TYPE, CMD_WIDGET_PARTS_GET);
         getSupport().sendCommand("get workout types", COMMAND_TYPE, CMD_WORKOUT_TYPES_GET);
+        markSettingsFetched();
 
         // The initial battery request can be dropped with the rest of the initialization
         // burst on some watches, leaving the level unknown until the next polling interval.
@@ -243,6 +248,15 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CAMERA_REMOTE_SET:
                 LOG.debug("Got camera remote set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get camera remote", COMMAND_TYPE, CMD_CAMERA_REMOTE_GET);
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
+            case CMD_PASSWORD_SET:
+                LOG.debug("Got password set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get password", COMMAND_TYPE, CMD_PASSWORD_GET);
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
+            case CMD_DISPLAY_ITEMS_SET:
+                LOG.debug("Got display items set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get display items", COMMAND_TYPE, CMD_DISPLAY_ITEMS_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_FIND_PHONE:
                 if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -293,6 +307,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WIDGET_SCREENS_SET:
                 LOG.debug("Got widget screens set ack, status={}", cmd.getStatus());
+                requestGetAfterSet("get widgets", COMMAND_TYPE, CMD_WIDGET_SCREENS_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_WIDGET_PARTS_GET:
                 if (!(cmd.hasSystem() && cmd.getSystem().hasWidgetParts() && cmd.getSystem().getWidgetParts().getWidgetPartCount() > 0)) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -306,7 +321,11 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             case XiaomiVibrationManager.CMD_ADD:
             case XiaomiVibrationManager.CMD_REMOVE:
                 if (!(cmd.hasSystem() && cmd.getSystem().hasVibrationPatternAck())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
-                return vibrationManager.handleCommand(cmd)
+                final boolean vibrationHandled = vibrationManager.handleCommand(cmd);
+                if (vibrationHandled) {
+                    requestGetAfterSet("get vibration patterns", COMMAND_TYPE, XiaomiVibrationManager.CMD_GET);
+                }
+                return vibrationHandled
                         ? XiaomiRobustnessPolicy.HandleResult.HANDLED
                         : XiaomiRobustnessPolicy.HandleResult.UNKNOWN_SUBTYPE;
             case CMD_DEVICE_STATE_GET:
@@ -332,6 +351,9 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     @Override
     public boolean onSendConfiguration(final String config, final Prefs prefs) {
         switch (config) {
+            case PREF_LIVE_REFRESH:
+                refreshSettingsFromWatch();
+                return true;
             case DeviceSettingsPreferenceConst.PREF_BATTERY_POLLING_ENABLE:
             case DeviceSettingsPreferenceConst.PREF_BATTERY_POLLING_INTERVAL:
                 rearmBatteryStateRequestTimer();
@@ -550,6 +572,31 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         if (miscSettingSet.hasWearingMode()) {
             XiaomiConnectionDiagnostics.note("miscSetting wearingMode present=true");
         }
+        if (miscSettingSet.hasMiscNotificationSettings()) {
+            // Record only: there is no Gadgetbridge preference for these
+            // yet, and the matching GET is never sent (proto comment
+            // only), so values are noted, never reflected or re-read.
+            final XiaomiSystem.MiscNotificationSettings misc = miscSettingSet.getMiscNotificationSettings();
+            XiaomiConnectionDiagnostics.note("miscNotificationSettings wakeScreen="
+                    + (misc.hasWakeScreen() ? misc.getWakeScreen() : -1)
+                    + " onlyWhenPhoneLocked="
+                    + (misc.hasOnlyWhenPhoneLocked() ? misc.getOnlyWhenPhoneLocked() : -1)
+                    + " onlyWhenWorn="
+                    + (misc.hasOnlyWhenWorn() ? misc.getOnlyWhenWorn() : -1));
+        }
+    }
+
+    /** Re-fetch existing settings GETs on settings-screen entry, throttled. */
+    private void refreshSettingsFromWatch() {
+        if (!shouldRefreshSettings()) {
+            return;
+        }
+        getSupport().sendCommand("get password", COMMAND_TYPE, CMD_PASSWORD_GET);
+        getSupport().sendCommand("get display items", COMMAND_TYPE, CMD_DISPLAY_ITEMS_GET);
+        getSupport().sendCommand("get camera remote", COMMAND_TYPE, CMD_CAMERA_REMOTE_GET);
+        getSupport().sendCommand("get widgets", COMMAND_TYPE, CMD_WIDGET_SCREENS_GET);
+        getSupport().sendCommand("get widget parts", COMMAND_TYPE, CMD_WIDGET_PARTS_GET);
+        getSupport().sendCommand("get workout types", COMMAND_TYPE, CMD_WORKOUT_TYPES_GET);
     }
 
     private void handleMiscSettingSet(final XiaomiSystem.MiscSettingSet miscSettingSet) {

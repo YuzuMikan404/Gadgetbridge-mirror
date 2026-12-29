@@ -1,8 +1,10 @@
 package nodomain.freeyourgadget.gadgetbridge.activities.debug
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -79,6 +81,22 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
         }
         manualPreference(PREF_MANUAL_WORKOUT, XiaomiConnectionDiagnostics.MANUAL_WORKOUT_MEMO) {
             XiaomiRobustnessPolicy.validManualWorkoutMemo(it)
+        }
+
+        // Operation marker: one tap just before changing DND sync,
+        // raise to wake or the app layout on the watch, so what
+        // arrives afterwards can be attributed to that operation.
+        // Record only; nothing is sent to the watch.
+        onClick(PREF_UNSENT3_MARKER) {
+            val nm = requireContext()
+                .getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            XiaomiConnectionDiagnostics.onUnsent3Marker(
+                "sdk=" + Build.VERSION.SDK_INT +
+                    " policyAccess=" +
+                    (if (nm?.isNotificationPolicyAccessGranted == true) 1 else 0) +
+                    " interruptionFilter=" + (nm?.currentInterruptionFilter ?: -1)
+            )
+            refresh()
         }
 
         onClick(PREF_CLEAR) {
@@ -199,5 +217,6 @@ class XiaomiDebugFragment : AbstractDebugFragment() {
         private const val PREF_MANUAL_CYCLE = "pref_debug_xiaomi_manual_cycle"
         private const val PREF_MANUAL_TRAVEL = "pref_debug_xiaomi_manual_travel"
         private const val PREF_MANUAL_WORKOUT = "pref_debug_xiaomi_manual_workout"
+        private const val PREF_UNSENT3_MARKER = "pref_debug_xiaomi_unsent3_marker"
     }
 }

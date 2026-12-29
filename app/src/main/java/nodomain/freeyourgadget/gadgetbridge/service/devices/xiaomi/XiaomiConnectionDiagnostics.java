@@ -181,6 +181,12 @@ public final class XiaomiConnectionDiagnostics {
         public int missingRequiredDropped;
         public int noSubtypeDropped;
         public String badPayloadItems = "";
+        // Result-specific counted items, so the capability list can
+        // tell an empty-payload answer (for example device state
+        // 2:78) from no answer at all; badPayloadItems alone mixes
+        // empty, missing-required and no-subtype drops.
+        public String emptyItems = "";
+        public String missingItems = "";
         public String watchedUnknown = "";
         public int badStatusDropped;
         public int heldPreAuthSends;
@@ -213,6 +219,42 @@ public final class XiaomiConnectionDiagnostics {
         /** feat_* preference keys that appeared this session
          * (settings-UI appearance check; key names only). */
         public String featKeys = "";
+        // Dedicated Remaining-evidence counters (judicial audit
+        // 2026-12-29, point 4). These used to be judged by
+        // substring search over the bounded event list, so an
+        // event pushed out of the bound read as "no". Counts
+        // only; no text, number or health value.
+        public int isCallTestSent;
+        public int isCallTestReplyReturned;
+        public int isCallTestRejectOrIgnore;
+        public int isCallTestDismissedOrDeleted;
+        public int bloodPressureSampleReceived;
+        // Per-capability receive accounting (command numbers,
+        // times and counts only; no payload or personal data):
+        // capabilityRx entries are "17:10+<lastRxEpochMs>x<total>
+        // r<afterRequest>s<spontaneous>", lastRequestTimes entries
+        // are "17:10+<lastRequestEpochMs>", and outstandingRequests
+        // is the comma-separated counted list ("17:10x2") of
+        // requests still awaiting an answer per capability key
+        // (records written before counting hold plain keys, read
+        // as one). A handled receive is "after-request" when an
+        // outstanding request exists for its key (one is then
+        // consumed) and "spontaneous" when none was outstanding:
+        // the watch sent it on its own, or it is an extra answer
+        // beyond the requests sent. Precision limit (judicial
+        // audit 2026-12-29, point 4): the protocol has no
+        // correlation id, so a delayed answer to an earlier
+        // request and a spontaneous report cannot be told apart
+        // with certainty; the counts are evidence, not proof.
+        // Outstanding marks are not carried across authentication
+        // (absorb drops the pre-auth buffer's marks), so a receive
+        // right after re-authentication can read as spontaneous
+        // even if it answers a pre-auth request. Both lists are
+        // bounded by the capability table size, since only tracked
+        // keys are ever recorded in them.
+        public String capabilityRx = "";
+        public String lastRequestTimes = "";
+        public String outstandingRequests = "";
         public final Set<String> requests = new LinkedHashSet<>();
         public final Set<String> responses = new LinkedHashSet<>();
 
@@ -235,12 +277,21 @@ public final class XiaomiConnectionDiagnostics {
                     + "," + standingChecked + "," + standingSeen + "," + dataPacketsSent
                     + "," + emptyResponseDropped + "," + missingRequiredDropped
                     + "," + noSubtypeDropped
+                    + "," + isCallTestSent + "," + isCallTestReplyReturned
+                    + "," + isCallTestRejectOrIgnore
+                    + "," + isCallTestDismissedOrDeleted
+                    + "," + bloodPressureSampleReceived
                     + "|" + sanitize(condition) + "|" + sanitize(events)
                     + "|" + sanitize(timings) + "|" + sanitize(unhandled)
                     + "|" + sanitize(windowDroppedItems)
                     + "|" + sanitize(featKeys)
                     + "|" + sanitize(badPayloadItems)
-                    + "|" + sanitize(watchedUnknown);
+                    + "|" + sanitize(watchedUnknown)
+                    + "|" + sanitize(emptyItems)
+                    + "|" + sanitize(missingItems)
+                    + "|" + sanitize(capabilityRx)
+                    + "|" + sanitize(lastRequestTimes)
+                    + "|" + sanitize(outstandingRequests);
         }
 
         static Session deserialize(final String line) {
@@ -313,6 +364,13 @@ public final class XiaomiConnectionDiagnostics {
                     if (v.length > 29) s.emptyResponseDropped = (int) v[29];
                     if (v.length > 30) s.missingRequiredDropped = (int) v[30];
                     if (v.length > 31) s.noSubtypeDropped = (int) v[31];
+                    // Appended counters; older records end before
+                    // these and read as 0.
+                    if (v.length > 32) s.isCallTestSent = (int) v[32];
+                    if (v.length > 33) s.isCallTestReplyReturned = (int) v[33];
+                    if (v.length > 34) s.isCallTestRejectOrIgnore = (int) v[34];
+                    if (v.length > 35) s.isCallTestDismissedOrDeleted = (int) v[35];
+                    if (v.length > 36) s.bloodPressureSampleReceived = (int) v[36];
                 }
                 if (p.length > 16) s.condition = p[16];
                 if (p.length > 17) s.events = p[17];
@@ -322,6 +380,14 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 21) s.featKeys = p[21];
                 if (p.length > 22) s.badPayloadItems = p[22];
                 if (p.length > 23) s.watchedUnknown = p[23];
+                if (p.length > 24) s.emptyItems = p[24];
+                if (p.length > 25) s.missingItems = p[25];
+                // Appended receive-accounting fields; older records
+                // end before these and read as empty, which the
+                // report shows as "last rx not recorded".
+                if (p.length > 26) s.capabilityRx = p[26];
+                if (p.length > 27) s.lastRequestTimes = p[27];
+                if (p.length > 28) s.outstandingRequests = p[28];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -387,8 +453,53 @@ public final class XiaomiConnectionDiagnostics {
                 || !s.auth.isEmpty() || s.txWin >= 0);
     }
 
-    /** Fold a pending buffer into an existing session (re-auth). */
+    /**
+     * Fold a pending buffer into an existing session (re-auth).
+     * Every Session field is accounted for (judicial audit
+     * 2026-12-29, point 1): counters add, sets and counted
+     * lists union/sum, bounded lists merge within their bound,
+     * and the Remaining-evidence counters add, so nothing the
+     * report shows is lost in the merge. The only fields not
+     * taken from src are the connection-identity fields
+     * (startMs, authMs, deviceTag, condition), which stay
+     * dst's because dst is the connection being continued;
+     * they are filled from src only when dst has none.
+     * batteryMs keeps dst's first-battery time when present
+     * (first arrival is the measurement), likewise
+     * firstResponseMs / singleProbeResponseMs keep the
+     * earliest recorded value. standingSeen is a presence
+     * flag, so it merges by OR, not by sum.
+     */
     static void absorb(final Session dst, final Session src) {
+        // Identity: dst wins, src fills only when unset.
+        if (dst.startMs <= 0) dst.startMs = src.startMs;
+        if (dst.authMs <= 0) dst.authMs = src.authMs;
+        if (dst.deviceTag.isEmpty()) dst.deviceTag = src.deviceTag;
+        if (dst.condition == null || dst.condition.isEmpty()) {
+            dst.condition = src.condition;
+        }
+        if (dst.auth.isEmpty()) dst.auth = src.auth;
+        if (dst.firmware.isEmpty()) dst.firmware = src.firmware;
+        if (dst.model.isEmpty()) dst.model = src.model;
+        if (dst.txWin < 0) dst.txWin = src.txWin;
+        dst.authCompleted = Math.max(dst.authCompleted, src.authCompleted);
+        // First-arrival timings: keep the earliest recorded.
+        if (dst.batteryMs < 0) dst.batteryMs = src.batteryMs;
+        if (dst.firstResponseMs < 0
+                || (src.firstResponseMs >= 0
+                        && src.firstResponseMs < dst.firstResponseMs)) {
+            dst.firstResponseMs = src.firstResponseMs;
+        }
+        if (dst.singleProbeResponseMs < 0
+                || (src.singleProbeResponseMs >= 0
+                        && src.singleProbeResponseMs < dst.singleProbeResponseMs)) {
+            dst.singleProbeResponseMs = src.singleProbeResponseMs;
+        }
+        // Counters add.
+        dst.batteryAttempts += src.batteryAttempts;
+        dst.txWindowWarnings += src.txWindowWarnings;
+        dst.rerequests += src.rerequests;
+        dst.reauths += src.reauths;
         dst.received += src.received;
         dst.valid += src.valid;
         dst.processed += src.processed;
@@ -401,6 +512,9 @@ public final class XiaomiConnectionDiagnostics {
         dst.forgottenUnacked += src.forgottenUnacked;
         dst.preAuthDropped += src.preAuthDropped;
         dst.badPayloadDropped += src.badPayloadDropped;
+        dst.emptyResponseDropped += src.emptyResponseDropped;
+        dst.missingRequiredDropped += src.missingRequiredDropped;
+        dst.noSubtypeDropped += src.noSubtypeDropped;
         dst.badStatusDropped += src.badStatusDropped;
         dst.heldPreAuthSends += src.heldPreAuthSends;
         dst.heldExpired += src.heldExpired;
@@ -409,16 +523,410 @@ public final class XiaomiConnectionDiagnostics {
         dst.notificationsSent += src.notificationsSent;
         dst.ackSent += src.ackSent;
         dst.ackReceived += src.ackReceived;
-        dst.txWindowWarnings += src.txWindowWarnings;
+        dst.firstBurstResponses += src.firstBurstResponses;
+        dst.requestEvents += src.requestEvents;
+        dst.standingChecked += src.standingChecked;
+        dst.standingSeen = Math.max(dst.standingSeen, src.standingSeen);
+        dst.dataPacketsSent += src.dataPacketsSent;
+        dst.isCallTestSent += src.isCallTestSent;
+        dst.isCallTestReplyReturned += src.isCallTestReplyReturned;
+        dst.isCallTestRejectOrIgnore += src.isCallTestRejectOrIgnore;
+        dst.isCallTestDismissedOrDeleted += src.isCallTestDismissedOrDeleted;
+        dst.bloodPressureSampleReceived += src.bloodPressureSampleReceived;
+        // Sets and counted lists union / sum per key.
         dst.requests.addAll(src.requests);
         dst.responses.addAll(src.responses);
-        if (!src.events.isEmpty()) {
-            dst.events = dst.events.isEmpty() ? src.events
-                    : dst.events + "; " + src.events;
-        }
+        dst.badPayloadItems = mergeCounted(dst.badPayloadItems, src.badPayloadItems);
+        dst.emptyItems = mergeCounted(dst.emptyItems, src.emptyItems);
+        dst.missingItems = mergeCounted(dst.missingItems, src.missingItems);
+        dst.watchedUnknown = mergeCounted(dst.watchedUnknown, src.watchedUnknown);
+        dst.windowDroppedItems = mergeCounted(dst.windowDroppedItems, src.windowDroppedItems);
+        dst.unhandled = mergeCsvUnion(dst.unhandled, src.unhandled, 300);
+        dst.featKeys = mergeCsvUnion(dst.featKeys, src.featKeys, 600);
+        dst.workoutTypes = mergeCsvUnion(dst.workoutTypes, src.workoutTypes, 1200);
+        dst.timings = mergeTimings(dst.timings, src.timings);
+        // Receive accounting: counts sum, last times keep the
+        // latest. Outstanding requests are NOT merged: src is the
+        // pre-authentication buffer, and carrying its marks into
+        // the authenticated session would misclassify a later
+        // spontaneous receive as after-request (audit point 4).
+        // dst keeps its own marks.
+        dst.capabilityRx = mergeCapabilityRx(dst.capabilityRx, src.capabilityRx);
+        dst.lastRequestTimes = mergeLastRequestTimes(
+                dst.lastRequestTimes, src.lastRequestTimes);
+        dst.events = mergeEvents(dst.events, src.events);
         for (final String entry : src.notes.split("; ")) {
             dst.notes = appendNote(dst.notes, entry);
         }
+    }
+
+    /** Union of two comma-separated lists, order preserved,
+     * bounded: entries that no longer fit are dropped from the
+     * tail of the merged list, never silently reordered. */
+    static String mergeCsvUnion(final String dst, final String src,
+                                final int maxLength) {
+        final LinkedHashSet<String> entries = new LinkedHashSet<>();
+        for (final String list : new String[]{dst, src}) {
+            if (list == null || list.isEmpty()) {
+                continue;
+            }
+            for (final String entry : list.split(",")) {
+                if (!entry.isEmpty()) {
+                    entries.add(entry);
+                }
+            }
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (final String entry : entries) {
+            final int needed = sb.length() == 0 ? entry.length()
+                    : sb.length() + 1 + entry.length();
+            if (needed > maxLength) {
+                break;
+            }
+            if (sb.length() > 0) sb.append(',');
+            sb.append(entry);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Merge two capability-timing lists ("2:2+3100..5200x3"):
+     * per key the earliest first time, the latest last time
+     * and the summed repeat count are kept, in the same shape
+     * appendTiming writes. Malformed entries are kept once.
+     */
+    static String mergeTimings(final String dst, final String src) {
+        final java.util.Map<String, long[]> byKey =
+                new java.util.LinkedHashMap<>();
+        final List<String> malformed = new ArrayList<>();
+        for (final String list : new String[]{dst, src}) {
+            if (list == null || list.isEmpty()) {
+                continue;
+            }
+            for (final String entry : list.split(",")) {
+                final int plus = entry.indexOf('+');
+                if (plus <= 0) {
+                    if (!entry.isEmpty() && !malformed.contains(entry)) {
+                        malformed.add(entry);
+                    }
+                    continue;
+                }
+                final String key = entry.substring(0, plus);
+                final String rest = entry.substring(plus + 1);
+                try {
+                    final int dots = rest.indexOf("..");
+                    final long first = Long.parseLong(
+                            dots >= 0 ? rest.substring(0, dots) : rest);
+                    long last = first;
+                    long count = 1;
+                    if (dots >= 0) {
+                        final String tail = rest.substring(dots + 2);
+                        final int xAt = tail.lastIndexOf('x');
+                        if (xAt > 0) {
+                            last = Long.parseLong(tail.substring(0, xAt));
+                            count = Long.parseLong(tail.substring(xAt + 1));
+                        } else {
+                            last = Long.parseLong(tail);
+                            count = 2;
+                        }
+                    }
+                    final long[] cur = byKey.get(key);
+                    if (cur == null) {
+                        byKey.put(key, new long[]{first, last, count});
+                    } else {
+                        cur[0] = Math.min(cur[0], first);
+                        cur[1] = Math.max(cur[1], last);
+                        cur[2] += count;
+                    }
+                } catch (final NumberFormatException e) {
+                    if (!malformed.contains(entry)) {
+                        malformed.add(entry);
+                    }
+                }
+            }
+        }
+        final StringBuilder sb = new StringBuilder();
+        byKey.forEach((key, v) -> {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(key).append('+').append(v[0]);
+            if (v[2] > 1) {
+                sb.append("..").append(v[1]).append('x').append(v[2]);
+            }
+        });
+        for (final String entry : malformed) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(entry);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * One capability receive entry: "17:10+<lastRxEpochMs>x<total>
+     * r<afterRequest>s<spontaneous>". Returns
+     * {lastRxEpochMs, total, afterRequest, spontaneous} for the
+     * key, or null when the key has no recorded receive (or the
+     * entry is malformed, which reads as not recorded rather than
+     * as a guessed count).
+     */
+    static long[] capabilityRxEntry(final String items, final String key) {
+        if (items == null || items.isEmpty()) {
+            return null;
+        }
+        for (final String entry : items.split(",")) {
+            if (!entry.startsWith(key + "+")) {
+                continue;
+            }
+            final String rest = entry.substring(key.length() + 1);
+            final int xAt = rest.indexOf('x');
+            final int rAt = xAt < 0 ? -1 : rest.indexOf('r', xAt);
+            final int sAt = rAt < 0 ? -1 : rest.indexOf('s', rAt);
+            if (xAt <= 0 || rAt <= xAt || sAt <= rAt) {
+                return null;
+            }
+            try {
+                return new long[]{
+                        Long.parseLong(rest.substring(0, xAt)),
+                        Long.parseLong(rest.substring(xAt + 1, rAt)),
+                        Long.parseLong(rest.substring(rAt + 1, sAt)),
+                        Long.parseLong(rest.substring(sAt + 1))};
+            } catch (final NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** Record one handled receive of a capability key. */
+    static String appendCapabilityRx(final String items, final String key,
+                                     final long rxEpochMs,
+                                     final boolean afterRequest) {
+        final long[] cur = capabilityRxEntry(items, key);
+        final long total = (cur == null ? 0 : cur[1]) + 1;
+        final long after = (cur == null ? 0 : cur[2]) + (afterRequest ? 1 : 0);
+        final long spontaneous = (cur == null ? 0 : cur[3])
+                + (afterRequest ? 0 : 1);
+        final String entry = key + "+" + rxEpochMs + "x" + total
+                + "r" + after + "s" + spontaneous;
+        if (items == null || items.isEmpty()) {
+            return entry;
+        }
+        final String[] entries = items.split(",");
+        for (int i = 0; i < entries.length; i++) {
+            if (entries[i].startsWith(key + "+")) {
+                entries[i] = entry;
+                return String.join(",", entries);
+            }
+        }
+        return items + "," + entry;
+    }
+
+    /** Merge two capabilityRx lists: per key the latest last-rx
+     * time and the summed counts. Malformed entries are kept
+     * once, as in mergeTimings. */
+    static String mergeCapabilityRx(final String dst, final String src) {
+        final java.util.Map<String, long[]> byKey =
+                new java.util.LinkedHashMap<>();
+        final List<String> malformed = new ArrayList<>();
+        for (final String list : new String[]{dst, src}) {
+            if (list == null || list.isEmpty()) {
+                continue;
+            }
+            for (final String entry : list.split(",")) {
+                final int plus = entry.indexOf('+');
+                final long[] parsed = plus <= 0 ? null
+                        : capabilityRxEntry(entry, entry.substring(0, plus));
+                if (parsed == null) {
+                    if (!entry.isEmpty() && !malformed.contains(entry)) {
+                        malformed.add(entry);
+                    }
+                    continue;
+                }
+                final String key = entry.substring(0, plus);
+                final long[] cur = byKey.get(key);
+                if (cur == null) {
+                    byKey.put(key, parsed);
+                } else {
+                    cur[0] = Math.max(cur[0], parsed[0]);
+                    cur[1] += parsed[1];
+                    cur[2] += parsed[2];
+                    cur[3] += parsed[3];
+                }
+            }
+        }
+        final StringBuilder sb = new StringBuilder();
+        byKey.forEach((key, v) -> {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(key).append('+').append(v[0]).append('x').append(v[1])
+                    .append('r').append(v[2]).append('s').append(v[3]);
+        });
+        for (final String entry : malformed) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(entry);
+        }
+        return sb.toString();
+    }
+
+    /** Last request time (epoch ms) recorded for a key, or -1. */
+    static long lastRequestMs(final String items, final String key) {
+        if (items == null || items.isEmpty()) {
+            return -1;
+        }
+        for (final String entry : items.split(",")) {
+            if (entry.startsWith(key + "+")) {
+                try {
+                    return Long.parseLong(entry.substring(key.length() + 1));
+                } catch (final NumberFormatException e) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** Record the last request time of a capability key. */
+    static String appendLastRequest(final String items, final String key,
+                                    final long requestEpochMs) {
+        final String entry = key + "+" + requestEpochMs;
+        if (items == null || items.isEmpty()) {
+            return entry;
+        }
+        final String[] entries = items.split(",");
+        for (int i = 0; i < entries.length; i++) {
+            if (entries[i].startsWith(key + "+")) {
+                entries[i] = entry;
+                return String.join(",", entries);
+            }
+        }
+        return items + "," + entry;
+    }
+
+    /** Merge two lastRequestTimes lists, latest time per key. */
+    static String mergeLastRequestTimes(final String dst, final String src) {
+        String merged = dst == null ? "" : dst;
+        if (src == null || src.isEmpty()) {
+            return merged;
+        }
+        for (final String entry : src.split(",")) {
+            final int plus = entry.indexOf('+');
+            if (plus <= 0) {
+                continue;
+            }
+            final String key = entry.substring(0, plus);
+            final long srcMs = lastRequestMs(entry, key);
+            if (srcMs > lastRequestMs(merged, key)) {
+                merged = appendLastRequest(merged, key, srcMs);
+            }
+        }
+        return merged;
+    }
+
+    /** Outstanding count for one key; a plain legacy entry is 1. */
+    static int outstandingCount(final String items, final String key) {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        for (final String entry : items.split(",")) {
+            if (entry.equals(key)) {
+                return 1;
+            }
+            if (entry.startsWith(key + "x")) {
+                try {
+                    return Math.max(0,
+                            Integer.parseInt(entry.substring(key.length() + 1)));
+                } catch (final NumberFormatException e) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** Adds one outstanding request for the key (counted, so two
+     * requests awaiting two answers classify both answers as
+     * after-request; audit point 4). Bounded per key. */
+    static String outstandingAdd(final String items, final String key) {
+        final int count = outstandingCount(items, key);
+        if (count >= 99) {
+            return items == null ? "" : items;
+        }
+        return outstandingSet(items, key, count + 1);
+    }
+
+    /** Consumes one outstanding request for the key, if any. */
+    static String outstandingConsume(final String items, final String key) {
+        final int count = outstandingCount(items, key);
+        if (count <= 0) {
+            return items == null ? "" : items;
+        }
+        return outstandingSet(items, key, count - 1);
+    }
+
+    private static String outstandingSet(final String items, final String key,
+                                         final int count) {
+        final StringBuilder sb = new StringBuilder();
+        if (items != null && !items.isEmpty()) {
+            for (final String entry : items.split(",")) {
+                if (entry.isEmpty() || entry.equals(key)
+                        || entry.startsWith(key + "x")) {
+                    continue;
+                }
+                if (sb.length() > 0) sb.append(',');
+                sb.append(entry);
+            }
+        }
+        if (count > 0) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(key).append('x').append(count);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Whether a capability was received spontaneously (no
+     * outstanding request) in this session. Records written
+     * before receive accounting existed have no capabilityRx
+     * entry; for those, a recorded response is the only evidence
+     * available and is taken as before.
+     */
+    static boolean hasSpontaneousRx(final Session session, final String key) {
+        final long[] rx = capabilityRxEntry(session.capabilityRx, key);
+        if (rx != null) {
+            return rx[3] > 0;
+        }
+        return session.responses.contains(key);
+    }
+
+    /**
+     * Merge two event lists within the same 1400-character
+     * bound appendEvent keeps: exact duplicate entries are
+     * kept once, and when the bound is exceeded the oldest
+     * whole entries are dropped, so the merge cannot grow
+     * the record without limit.
+     */
+    static final int EVENTS_MAX_LENGTH = 1400;
+
+    static String mergeEvents(final String dst, final String src) {
+        final LinkedHashSet<String> entries = new LinkedHashSet<>();
+        for (final String list : new String[]{dst, src}) {
+            if (list == null || list.isEmpty()) {
+                continue;
+            }
+            for (final String entry : list.split("; ")) {
+                if (!entry.isEmpty()) {
+                    entries.add(entry);
+                }
+            }
+        }
+        String joined = String.join("; ", entries);
+        while (joined.length() > EVENTS_MAX_LENGTH) {
+            final int cut = joined.indexOf("; ");
+            if (cut < 0) {
+                joined = joined.substring(joined.length() - EVENTS_MAX_LENGTH);
+                break;
+            }
+            joined = joined.substring(cut + 2);
+        }
+        return joined;
     }
 
     static synchronized void resetForTest() {
@@ -431,6 +939,9 @@ public final class XiaomiConnectionDiagnostics {
         lastPersistMs = 0;
         activeCondition = null;
         activeRepliesTest = null;
+        standingObservation = "";
+        standingObservationForMs = Long.MIN_VALUE;
+        worldClockCodesObservation = "";
         try {
             prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
         } catch (final Exception ignored) {
@@ -493,6 +1004,23 @@ public final class XiaomiConnectionDiagnostics {
      */
     private static Boolean activeRepliesTest;
 
+    /**
+     * Incremented every time the user stops the experiment
+     * (switch off, or records cleared). The notification
+     * service compares it with the generation it last saw
+     * and ends its outstanding-test guard when it changes,
+     * so stopping the experiment on this screen also ends
+     * the canned-SMS / reject guard in the service instead
+     * of leaving it up until disconnect (judicial audit
+     * 2026-12-29, point 2). The one-per-connection sent mark
+     * in the service is not reset by this.
+     */
+    private static volatile int repliesTestStopGeneration;
+
+    public static int repliesTestStopGeneration() {
+        return repliesTestStopGeneration;
+    }
+
     private static boolean storedRepliesTest() {
         try {
             return prefs().getBoolean(PREF_REPLIES_TEST, false);
@@ -529,6 +1057,7 @@ public final class XiaomiConnectionDiagnostics {
     public static synchronized void setRepliesAllowedTest(final boolean enabled) {
         if (!enabled) {
             activeRepliesTest = null;
+            repliesTestStopGeneration++;
             prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
             return;
         }
@@ -588,8 +1117,8 @@ public final class XiaomiConnectionDiagnostics {
         final StringBuilder sb = new StringBuilder();
         sb.append("\nManual records (this phone only, not shared)\n");
         sb.append("  blood pressure: ").append(displayOrUnset(MANUAL_BLOOD_PRESSURE)).append('\n');
-        sb.append("  cycle start: ").append(displayOrUnset(MANUAL_CYCLE_START)).append('\n');
-        sb.append("  travel minutes: ").append(displayOrUnset(MANUAL_TRAVEL_MINUTES)).append('\n');
+        sb.append("  cycle start: ").append(cycleDisplay()).append('\n');
+        sb.append("  travel minutes: ").append(travelDisplay()).append('\n');
         sb.append("  workout memo: ").append(displayOrUnset(MANUAL_WORKOUT_MEMO)).append('\n');
         return sb.toString();
     }
@@ -597,6 +1126,27 @@ public final class XiaomiConnectionDiagnostics {
     private static String displayOrUnset(final String key) {
         final String value = manualRecord(key);
         return value.isEmpty() ? "(not entered)" : value;
+    }
+
+    // Screen-only derived display for the manual cycle start:
+    // elapsed days only, no assumed cycle length or prediction.
+    private static String cycleDisplay() {
+        final String value = manualRecord(MANUAL_CYCLE_START);
+        if (value.isEmpty()) {
+            return "(not entered)";
+        }
+        final long days = XiaomiRobustnessPolicy.cycleElapsedDays(
+                value, java.time.LocalDate.now().toString());
+        return days < 0 ? value : value + " (" + days + " days ago)";
+    }
+
+    private static String travelDisplay() {
+        final String value = manualRecord(MANUAL_TRAVEL_MINUTES);
+        if (value.isEmpty()) {
+            return "(not entered)";
+        }
+        final String display = XiaomiRobustnessPolicy.travelMinutesDisplay(value);
+        return display.isEmpty() ? value : display;
     }
 
     // Screen-only observations that may identify configured
@@ -613,8 +1163,22 @@ public final class XiaomiConnectionDiagnostics {
         return worldClockCodesObservation;
     }
 
-    public static void onStandingObservation(final String observation) {
-        standingObservation = observation == null ? "" : observation;
+    // Timestamp of the daily summary the standing observation
+    // belongs to, so when several days are processed in one
+    // connection the newest day's observation is the one
+    // shown, regardless of processing order (judicial audit
+    // 2026-12-29, point 5).
+    private static volatile long standingObservationForMs = Long.MIN_VALUE;
+
+    public static void onStandingObservation(final String observation,
+                                             final long summaryTimestampMs) {
+        if (observation == null || observation.isEmpty()) {
+            return;
+        }
+        if (summaryTimestampMs >= standingObservationForMs) {
+            standingObservationForMs = summaryTimestampMs;
+            standingObservation = observation;
+        }
     }
 
     public static String standingObservation() {
@@ -836,6 +1400,7 @@ public final class XiaomiConnectionDiagnostics {
         clearRealtimeObservation();
         worldClockCodesObservation = "";
         standingObservation = "";
+        standingObservationForMs = Long.MIN_VALUE;
         if (current == null && hasPreAuthActivity(pending)) {
             // The attempt ended before authentication (auth failure
             // or link loss): store the pre-auth record instead of
@@ -863,6 +1428,11 @@ public final class XiaomiConnectionDiagnostics {
     }
 
     public static synchronized void onRequest(final int type, final int subtype) {
+        onRequest(type, subtype, System.currentTimeMillis());
+    }
+
+    static synchronized void onRequest(final int type, final int subtype,
+                                       final long nowMs) {
         if (!isTracked(type, subtype)) {
             return;
         }
@@ -871,26 +1441,65 @@ public final class XiaomiConnectionDiagnostics {
         // kept: findings must not mix re-sends into the distinct
         // count, nor hide them.
         target.requestEvents++;
-        boolean changed = target.requests.add(type + ":" + subtype);
+        final String key = type + ":" + subtype;
+        target.requests.add(key);
+        // Arm one outstanding-request count and remember when the
+        // request was sent, so the next handled receive of this
+        // key is classified after-request (and, for world clocks,
+        // timed from this get) instead of spontaneous. Repeated
+        // requests stack: two requests awaiting two answers
+        // classify both answers as after-request.
+        target.outstandingRequests = outstandingAdd(target.outstandingRequests, key);
+        target.lastRequestTimes = appendLastRequest(
+                target.lastRequestTimes, key, nowMs);
         if (type == XiaomiSystemService.COMMAND_TYPE
                 && subtype == XiaomiSystemService.CMD_BATTERY && target.batteryMs < 0) {
             target.batteryAttempts++;
-            changed = true;
         }
-        if (changed) {
-            persistLocked();
-        }
+        persistLocked();
     }
 
     public static synchronized void onResponse(final int type, final int subtype) {
+        onResponse(type, subtype, System.currentTimeMillis());
+    }
+
+    static synchronized void onResponse(final int type, final int subtype,
+                                        final long nowMs) {
         if (!isTracked(type, subtype)) {
             return;
         }
         // A received command may also be one the watch sent on its own;
         // "responded" in the report means received, not necessarily a reply.
-        if (targetLocked().responses.add(type + ":" + subtype)) {
-            persistLocked();
+        // The receive is classified against the outstanding-request
+        // mark: answering an outstanding request clears it, and a
+        // receive with none outstanding is spontaneous (sent by
+        // the watch on its own, or an extra answer). Last receive
+        // time and both counts are kept per capability; the
+        // payload is never recorded.
+        final Session target = targetLocked();
+        final String key = type + ":" + subtype;
+        final boolean afterRequest =
+                outstandingCount(target.outstandingRequests, key) > 0;
+        if (afterRequest) {
+            target.outstandingRequests =
+                    outstandingConsume(target.outstandingRequests, key);
         }
+        target.responses.add(key);
+        target.capabilityRx = appendCapabilityRx(
+                target.capabilityRx, key, nowMs, afterRequest);
+        if (type == XiaomiScheduleService.COMMAND_TYPE
+                && subtype == XiaomiScheduleService.CMD_WORLD_CLOCKS_GET) {
+            // World-clock receive event, timed from the last get
+            // sent this session (sinceGetMs=none when the watch
+            // sent the list without a get). Times and the
+            // classification only; the codes themselves are
+            // recorded by the schedule service as before.
+            final long lastGetMs = lastRequestMs(target.lastRequestTimes, key);
+            event("world clocks rx sinceGetMs="
+                    + (lastGetMs < 0 ? "none" : String.valueOf(nowMs - lastGetMs))
+                    + (afterRequest ? " after-request" : " spontaneous"));
+        }
+        persistLocked();
     }
 
     public static synchronized boolean hasResponded(final int type, final int subtype) {
@@ -1038,7 +1647,7 @@ public final class XiaomiConnectionDiagnostics {
         final String entry = "+" + relMs + "ms " + clean;
         String joined = events.isEmpty() ? entry : events + "; " + entry;
         // Keep the newest events, bounded so persistence stays cheap.
-        while (joined.length() > 1400) {
+        while (joined.length() > EVENTS_MAX_LENGTH) {
             final int cut = joined.indexOf("; ");
             if (cut < 0) break;
             joined = joined.substring(cut + 2);
@@ -1122,11 +1731,13 @@ public final class XiaomiConnectionDiagnostics {
                 current.badPayloadDropped++;
                 current.emptyResponseDropped++;
                 current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, subtype);
+                current.emptyItems = appendCountedKey(current.emptyItems, type, subtype);
                 break;
             case DROPPED_MISSING_REQUIRED:
                 current.badPayloadDropped++;
                 current.missingRequiredDropped++;
                 current.badPayloadItems = appendCountedKey(current.badPayloadItems, type, subtype);
+                current.missingItems = appendCountedKey(current.missingItems, type, subtype);
                 break;
             case DROPPED_NO_SUBTYPE:
                 current.badPayloadDropped++;
@@ -1144,6 +1755,22 @@ public final class XiaomiConnectionDiagnostics {
                 break;
             default:
                 break;
+        }
+        // A tracked command that arrived but was dropped (empty,
+        // missing-required, bad payload/status, unknown, handler
+        // failure) still answered the outstanding request, so it
+        // clears the mark: a later handled receive is then
+        // spontaneous unless a re-request armed the mark again.
+        // HANDLED is excluded because onResponse classifies and
+        // clears it right after this call; pre-auth drops and
+        // duplicates never answer a request sent after auth.
+        if (result != XiaomiRobustnessPolicy.HandleResult.HANDLED
+                && result != XiaomiRobustnessPolicy.HandleResult.DROPPED_PRE_AUTH
+                && result != XiaomiRobustnessPolicy.HandleResult.DROPPED_DUPLICATE
+                && result != XiaomiRobustnessPolicy.HandleResult.DROPPED_NO_SUBTYPE
+                && isTracked(type, subtype)) {
+            current.outstandingRequests = outstandingConsume(
+                    current.outstandingRequests, type + ":" + subtype);
         }
         persistLocked();
     }
@@ -1199,6 +1826,64 @@ public final class XiaomiConnectionDiagnostics {
             return items + "," + marker + "1";
         }
         return items.isEmpty() ? key + "x1" : items + "," + key + "x1";
+    }
+
+    /** Merge two counted item lists ("2:78x2,8:8x1"), summing
+     * counts per key; malformed entries are kept as-is once. */
+    static String mergeCounted(final String dst, final String src) {
+        if (src == null || src.isEmpty()) {
+            return dst == null ? "" : dst;
+        }
+        if (dst == null || dst.isEmpty()) {
+            return src;
+        }
+        final java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        final List<String> malformed = new ArrayList<>();
+        for (final String list : new String[]{dst, src}) {
+            for (final String entry : list.split(",")) {
+                final int at = entry.lastIndexOf('x');
+                int count = -1;
+                if (at > 0) {
+                    try {
+                        count = Integer.parseInt(entry.substring(at + 1));
+                    } catch (final NumberFormatException e) {
+                        count = -1;
+                    }
+                }
+                if (count < 0) {
+                    if (!malformed.contains(entry)) malformed.add(entry);
+                } else {
+                    counts.merge(entry.substring(0, at), count, Integer::sum);
+                }
+            }
+        }
+        final StringBuilder sb = new StringBuilder();
+        counts.forEach((key, count) -> {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(key).append('x').append(count);
+        });
+        for (final String entry : malformed) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(entry);
+        }
+        return sb.toString();
+    }
+
+    /** Count recorded for one key in a counted item list, else 0. */
+    static int countedCount(final String items, final String key) {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        for (final String entry : items.split(",")) {
+            if (entry.startsWith(key + "x")) {
+                try {
+                    return Integer.parseInt(entry.substring(key.length() + 1));
+                } catch (final NumberFormatException e) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
     }
 
     /** Watched unhandled subtypes (see XiaomiRobustnessPolicy):
@@ -1266,6 +1951,11 @@ public final class XiaomiConnectionDiagnostics {
         target.windowDropped++;
         target.txWindowWarnings++;
         final String key = type + ":" + subtype;
+        // The request never reached the watch, so it must not
+        // make a later spontaneous receive read as after-request;
+        // the re-request that re-sends it arms the mark again.
+        target.outstandingRequests =
+                outstandingConsume(target.outstandingRequests, key);
         final String[] entries = target.windowDroppedItems.isEmpty()
                 ? new String[0] : target.windowDroppedItems.split(",");
         boolean found = false;
@@ -1305,6 +1995,45 @@ public final class XiaomiConnectionDiagnostics {
             target.standingSeen = 1;
         }
         persistLocked();
+    }
+
+    // Remaining-evidence counters (counts only). Each also
+    // leaves its event, so the events line keeps the timing;
+    // the report judges presence from the counter, not from
+    // searching the bounded event list.
+    public static synchronized void onIsCallTestSent() {
+        targetLocked().isCallTestSent++;
+        event("isCall replies test notification sent");
+    }
+
+    public static synchronized void onIsCallTestReplyReturned(
+            final int messageLength) {
+        targetLocked().isCallTestReplyReturned++;
+        event("notification reply received messageLength=" + messageLength
+                + " isCallTestOutstanding not sent");
+    }
+
+    public static synchronized void onIsCallTestRejectOrIgnore(
+            final boolean reject) {
+        targetLocked().isCallTestRejectOrIgnore++;
+        event(reject ? "isCall replies test reject received, not acted on"
+                : "isCall replies test ignore received, not acted on");
+    }
+
+    public static synchronized void onIsCallTestDismissedOrDeleted(
+            final boolean dismissedOnWatch) {
+        targetLocked().isCallTestDismissedOrDeleted++;
+        event(dismissedOnWatch ? "isCall replies test dismissed on watch"
+                : "isCall replies test deleted on phone");
+    }
+
+    /** Blood-pressure sample presence and length only, never
+     * the value (layout not evidenced). */
+    public static synchronized void onBloodPressureSampleReceived(
+            final int length) {
+        targetLocked().bloodPressureSampleReceived++;
+        event("blood pressure sample received length=" + length
+                + " layout not evidenced, value not recorded");
     }
 
     /** Notification arrival/send: count and time only, never content. */
@@ -1363,9 +2092,12 @@ public final class XiaomiConnectionDiagnostics {
      * not stop recording or make answered capabilities look unanswered.
      */
     public static synchronized void clear() {
-        // Clearing also turns the repliesAllowed experiment off.
+        // Clearing also turns the repliesAllowed experiment off,
+        // including the service-side outstanding guard.
         activeRepliesTest = null;
+        repliesTestStopGeneration++;
         prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+        standingObservationForMs = Long.MIN_VALUE;
         clearRealtimeObservation();
         worldClockCodesObservation = "";
         standingObservation = "";
@@ -1493,7 +2225,9 @@ public final class XiaomiConnectionDiagnostics {
         }
         final Session latest = all.get(all.size() - 1);
         if (!latest.workoutTypes.isEmpty()) {
-            sb.append("\nWorkout types reported by the watch (codes, read-only)\n  ")
+            sb.append("\nWorkout types reported by the watch (codes, read-only; ")
+                    .append(XiaomiRobustnessPolicy.workoutTypesSummary(latest.workoutTypes))
+                    .append(")\n  ")
                     .append(latest.workoutTypes).append('\n');
         }
         sb.append("\nCounters (latest connection)\n");
@@ -1577,11 +2311,14 @@ public final class XiaomiConnectionDiagnostics {
                 || latest.notes.contains("standingData");
         evidence.standingDataSeen = latest.standingSeen > 0
                 || latest.notes.contains("standingData present=true");
-        evidence.notSentReceived = latest.responses.contains(
+        // Spontaneous means received with no outstanding request;
+        // a response that answered a request is not evidence the
+        // watch sends the command on its own.
+        evidence.notSentReceived = hasSpontaneousRx(latest,
                 XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_MISC_SETTING_GET)
-                || latest.responses.contains(
+                || hasSpontaneousRx(latest,
                 XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_RAISE_TO_WAKE_GET)
-                || latest.responses.contains(
+                || hasSpontaneousRx(latest,
                 XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET);
         evidence.heartRateAdoptedRecorded = !realtimeObservation().isEmpty()
                 || latest.notes.contains("heartRateAdopted");
@@ -1596,14 +2333,104 @@ public final class XiaomiConnectionDiagnostics {
         sb.append("  feat keys appeared: ")
                 .append(latest.featKeys.isEmpty() ? "(none recorded)" : latest.featKeys)
                 .append('\n');
-        sb.append("  repliesAllowed experiment: ")
-                .append(repliesAllowedTest() ? "ON for one connection only"
-                        + " (app notifications without a phone number, never"
-                        + " during an incoming, outgoing or answered call;"
-                        + " a returned reply is recorded by length only and"
-                        + " never sent, whatever its destination shape)"
-                        : "OFF")
+        // Armed for the next connection is not ON for the
+        // latest connection; say which it is (judicial audit
+        // 2026-12-29, point 4).
+        sb.append("  reply experiment stage 2 (isCall): ")
+                .append(activeRepliesTest != null && activeRepliesTest
+                        ? "ON for this connection only"
+                                + " (first app notification without a phone"
+                                + " number in any sent field, sent as a call,"
+                                + " never during an incoming, outgoing or"
+                                + " answered call; a returned reply is"
+                                + " recorded by length only and never sent;"
+                                + " while the test notification is still on"
+                                + " the watch no SMS is sent and a watch"
+                                + " reject/ignore is recorded only, even"
+                                + " during a real call; the guard ends when"
+                                + " it is dismissed or deleted, the"
+                                + " experiment is switched off, the records"
+                                + " are cleared, or the connection ends)"
+                        : storedRepliesTest()
+                                ? "armed for the next connection only"
+                                        + " (not active in the latest"
+                                        + " connection)"
+                                : "OFF")
                 .append('\n');
+        // One-share summary of the remaining evidence items, so a
+        // single diagnostic share settles what can be settled.
+        // Counts, presence and event names only: no notification
+        // text, numbers, health values or manual-record values.
+        sb.append("\nRemaining evidence (latest connection)\n");
+        sb.append("  attribution: condition=").append(latest.condition)
+                .append(", ").append(batterySummary(latest))
+                .append(", firstBurstResponses=").append(latest.firstBurstResponses)
+                .append(", capabilityResponses=").append(latest.responses.size())
+                .append(", emptyResponse=").append(latest.emptyResponseDropped)
+                .append(", reauths=").append(latest.reauths)
+                .append(latest.reauths > 0
+                        ? " (re-authenticated: exclude from burst attribution)" : "")
+                .append('\n');
+        // Keys come from the service constants, never literals,
+        // and presence is judged from dedicated counters, not
+        // from searching the bounded event list (judicial audit
+        // 2026-12-29, point 4). Device-state priority matches
+        // the capability list below: a real response outranks
+        // an empty-payload answer, and both are shown when
+        // both happened.
+        final String deviceStateKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_DEVICE_STATE_GET;
+        final int deviceStateEmpty = countedCount(latest.emptyItems, deviceStateKey);
+        sb.append("  device state [").append(deviceStateKey).append("]: ")
+                .append(latest.responses.contains(deviceStateKey)
+                        ? "responded"
+                                + (deviceStateEmpty > 0
+                                        ? " (also empty payload x" + deviceStateEmpty
+                                                + ", dropped)" : "")
+                        : deviceStateEmpty > 0
+                                ? "responded with empty payload x" + deviceStateEmpty
+                                        + " (dropped; not a capability answer)"
+                                : latest.requests.contains(deviceStateKey)
+                                        ? "requested, no response yet"
+                                        : "not requested")
+                .append('\n');
+        final String dndKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_MISC_SETTING_GET;
+        final String raiseKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_RAISE_TO_WAKE_GET;
+        final String widgetsKey = XiaomiSystemService.COMMAND_TYPE
+                + ":" + XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET;
+        sb.append("  receive-only (not sent): DND sync [").append(dndKey)
+                .append("] spontaneous=")
+                .append(hasSpontaneousRx(latest, dndKey) ? "yes" : "no")
+                .append(", raise to wake [").append(raiseKey)
+                .append("] spontaneous=")
+                .append(hasSpontaneousRx(latest, raiseKey) ? "yes" : "no")
+                .append(", simple widgets [").append(widgetsKey)
+                .append("] spontaneous=")
+                .append(hasSpontaneousRx(latest, widgetsKey) ? "yes" : "no")
+                .append('\n');
+        sb.append("  isCall reply test: sent=")
+                .append(latest.isCallTestSent > 0 ? "yes" : "no")
+                .append(", replyReturned=")
+                .append(latest.isCallTestReplyReturned > 0 ? "yes" : "no")
+                .append(", rejectOrIgnore=")
+                .append(latest.isCallTestRejectOrIgnore > 0 ? "yes" : "no")
+                .append(", dismissedOrDeleted=")
+                .append(latest.isCallTestDismissedOrDeleted > 0 ? "yes" : "no")
+                .append(" (reply length is in events; text never recorded)\n");
+        sb.append("  standing: summariesChecked=").append(latest.standingChecked)
+                .append(", present=").append(latest.standingSeen > 0 ? "yes" : "not yet")
+                .append(" (hours and summary date are screen-only, not shared)\n");
+        sb.append("  workout types: ")
+                .append(latest.workoutTypes.isEmpty() ? "not reported"
+                        : XiaomiRobustnessPolicy.workoutTypesSummary(latest.workoutTypes))
+                .append("; blood pressure sample: ")
+                .append(latest.bloodPressureSampleReceived > 0
+                        ? "received x" + latest.bloodPressureSampleReceived
+                                + " (length in events, value not recorded)"
+                        : "not received")
+                .append("; cycle/travel/manual records: screen-only, not shared\n");
         sb.append("\nNext checks (one watch-side operation each; nothing is sent"
                 + " for receive-only items)\n");
         sb.append("  raise to wake / DND sync / simple widgets: change the setting"
@@ -1626,11 +2453,29 @@ public final class XiaomiConnectionDiagnostics {
         sb.append("\nCapability responses (latest connection)\n");
         sb.append("  responded = a command with that number was received; it may")
                 .append(" have been sent by the watch on its own, not only as a reply.\n");
+        sb.append("  last rx = last handled receive (clock time, and ms from")
+                .append(" authentication); after-request = it answered an")
+                .append(" outstanding request, spontaneous = none was")
+                .append(" outstanding (watch sent it on its own, or an")
+                .append(" extra answer). No correlation id exists, so a")
+                .append(" delayed answer and a spontaneous report cannot")
+                .append(" be told apart with certainty; these counts are")
+                .append(" evidence, not proof. Times and counts only.\n");
+        final SimpleDateFormat rxFmt =
+                new SimpleDateFormat("HH:mm:ss", Locale.ROOT);
         for (final Capability cap : CAPABILITIES) {
             final String key = cap.key();
             final String state;
             if (latest.responses.contains(key)) {
                 state = "responded";
+            } else if (countedCount(latest.emptyItems, key) > 0) {
+                state = "responded with empty payload x"
+                        + countedCount(latest.emptyItems, key)
+                        + " (dropped; not counted as a capability answer)";
+            } else if (countedCount(latest.missingItems, key) > 0) {
+                state = "responded without required field x"
+                        + countedCount(latest.missingItems, key)
+                        + " (dropped; not counted as a capability answer)";
             } else if (cap.mode == Mode.NOT_SENT) {
                 state = "not sent (no Java-side evidence to send it)";
             } else if (latest.windowDroppedItems.contains(key + "x")) {
@@ -1651,7 +2496,21 @@ public final class XiaomiConnectionDiagnostics {
             } else {
                 state = "not requested in this connection";
             }
-            sb.append("  ").append(cap.label).append(" [").append(key).append("]: ").append(state).append('\n');
+            sb.append("  ").append(cap.label).append(" [").append(key).append("]: ").append(state);
+            final long[] rx = capabilityRxEntry(latest.capabilityRx, key);
+            if (rx != null) {
+                final long rxFrom = latest.authMs > 0 ? latest.authMs : latest.startMs;
+                sb.append("; last rx ").append(rxFmt.format(new Date(rx[0])))
+                        .append(" (+").append(rx[0] - rxFrom).append("ms")
+                        .append(latest.authMs > 0 ? " from auth" : " from recording start")
+                        .append(") x").append(rx[1])
+                        .append(" after-request=").append(rx[2])
+                        .append(" spontaneous=").append(rx[3]);
+            } else if (latest.responses.contains(key)) {
+                // Record written before receive accounting existed.
+                sb.append("; last rx not recorded in this record");
+            }
+            sb.append('\n');
         }
         return sb.toString();
     }

@@ -141,7 +141,7 @@
             android:icon="@drawable/ic_devices_wearables"
             android:key="pref_debug_xiaomi"
             android:persistent="false"
-            android:title="Xiaomi connection diagnostics" />
+            android:title="@string/debug_xiaomi_diagnostics_title" />
 
         <Preference
             android:fragment="nodomain.freeyourgadget.gadgetbridge.activities.debug.OtherDebugFragment"

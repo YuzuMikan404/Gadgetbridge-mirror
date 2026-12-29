@@ -5479,6 +5479,8 @@
     <string name="debug_xiaomi_manual_travel_summary">活動ファイルの形式が確認できるまでの代替です。分単位の整数で入力してください。このスマホの中だけに保存され、この画面だけに表示され、共有されず、記録の削除で一緒に消えます。</string>
     <string name="debug_xiaomi_manual_workout_title">ワークアウトのメモ</string>
     <string name="debug_xiaomi_manual_workout_summary">時計のワークアウト種別は記録に読み取り専用で表示されます。時計側を編集する命令はまだ確認できていません。このメモはこのスマホの中だけに保存され、共有されません。</string>
+    <string name="debug_xiaomi_unsent3_marker_title">時計の操作を記録（おやすみ同期／持ち上げて点灯／アプリ配置）</string>
+    <string name="debug_xiaomi_unsent3_marker_summary">時計側でこのどれかの設定を変える直前に1回押してください。時刻が診断記録に残り、その後に届いたものと対応付けできます。時計へは何も送りません。</string>
     <string name="debug_xiaomi_condition_current">現在: %1$s</string>
     <string name="debug_xiaomi_report_guide">【読み方（この画面だけの案内。共有される本文は下の英語のままです）】\n・上のほうの判定行（Last N connection(s)）: 直近の接続で、電池残量が30秒以内に取れた回数です。3回とも取れれば「3/3 PASS（合格）」と出ます。\n・#番号の行: 接続1回ごとの記録です。authenticatedは認証完了までの時間、batteryは電池残量が取れるまでの時間です。\n・notes: 記録メモです。codes=[...]は時計が返した世界時計の都市コードの一覧で、そのまま共有してください。\n・Counters（カウンタ）: 最新の接続の件数です。received=受信、processed=処理済み、unknown=不明な命令、parseFailures=解析失敗、decryptFailures=復号失敗、notificationsSent=送った通知の数です。\n・Findings（所見）: 最新の接続についての判定です。\n・Settings UI and notification checks: 設定画面の表示と通知の確認結果です。\n・Next checks（次の確認）: 時計側で1つずつ操作してほしい項目です。世界時計は、時計で都市をまとめて追加して（最大20件）再接続し、この診断を1回共有してください。\n・Capability responses（機能ごとの応答）: responded=応答あり、not sent=送っていない、requested, no response yet=要求したが応答なし、requested, dropped by send window=要求したが送信枠で落とした、not requested=この接続では要求していません。\n・Manual records（手入力の記録）以下はこの画面だけの表示で、共有されません。</string>
     <string name="debug_xiaomi_phone_alarm_companion_title">スマホのアラーム／コンパニオン連携（この画面だけ）</string>

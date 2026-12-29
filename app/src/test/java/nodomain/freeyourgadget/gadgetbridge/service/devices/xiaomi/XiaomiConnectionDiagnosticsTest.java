@@ -906,6 +906,11 @@ public class XiaomiConnectionDiagnosticsTest {
                 XiaomiScheduleService.timeZoneForWorldClockCode("C151"));
         Assert.assertEquals("Europe/Lisbon",
                 XiaomiScheduleService.timeZoneForWorldClockCode("C173"));
+        // C325 evidenced on device as Wellington (Pacific/Auckland).
+        Assert.assertEquals("Pacific/Auckland",
+                XiaomiScheduleService.timeZoneForWorldClockCode("C325"));
+        Assert.assertEquals("C325",
+                XiaomiScheduleService.worldClockCodeFor("Pacific/Auckland"));
         // Unmapped codes are never assigned a guessed city: they are
         // stored by code so they show on screen and abort any send.
         Assert.assertNull(XiaomiScheduleService.timeZoneForWorldClockCode("C999"));

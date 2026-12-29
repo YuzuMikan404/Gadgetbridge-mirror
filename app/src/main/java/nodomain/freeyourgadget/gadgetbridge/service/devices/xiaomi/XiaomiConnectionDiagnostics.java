@@ -1610,9 +1610,10 @@ public final class XiaomiConnectionDiagnostics {
                 + " once on the watch, then reopen this screen; a spontaneous"
                 + " command is recorded above and is the evidence needed before"
                 + " any request may be sent.\n");
-        sb.append("  world clocks: add a clock on the watch; its code is shown on"
-                + " this screen only (not shared) so the code mapping can be"
-                + " evidenced city by city. Unmapped cities are never guessed.\n");
+        sb.append("  world clocks: add cities on the watch (up to 20), reconnect,"
+                + " then share this report once; all codes are listed above"
+                + " (codes only) so the mapping can be evidenced in bulk."
+                + " Unmapped cities are never guessed.\n");
         sb.append("  blood pressure / cycle / travel time / workout memo: no"
                 + " evidenced watch path yet; manual records on this screen are"
                 + " the alternative, and a blood-pressure sample from the watch"

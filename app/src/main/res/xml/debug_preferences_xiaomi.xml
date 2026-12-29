@@ -21,8 +21,8 @@
     <SwitchPreferenceCompat
         android:key="pref_debug_xiaomi_replies_test"
         android:persistent="false"
-        android:summary="@string/debug_xiaomi_replies_test_summary"
-        android:title="@string/debug_xiaomi_replies_test_title" />
+        android:summary="@string/debug_xiaomi_replies_test3_summary"
+        android:title="@string/debug_xiaomi_replies_test3_title" />
 
     <EditTextPreference
         android:key="pref_debug_xiaomi_manual_bp"

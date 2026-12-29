@@ -133,13 +133,155 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
         put("Asia/Shanghai", "C252");
         put("Asia/Seoul", "C130");
         put("Asia/Tokyo", "C136");
+        // Evidenced on device 2026-12-29: the watch then held four
+        // cities, confirmed in this order as Tehran, Athens,
+        // Honolulu and New York, and reported C134, C305, C205, C77
+        // in that order.
+        put("Asia/Tehran", "C134");
+        put("Europe/Athens", "C305");
+        put("Pacific/Honolulu", "C205");
+        put("America/New_York", "C77");
         // TODO map the rest. Only evidenced codes are listed; do not
-        // guess codes for other timezones (for example New York,
-        // Honolulu, Athens and Tehran are not evidenced yet).
-        // Unmapped clocks abort the send (see mapWorldClockCodes)
-        // instead of sending a partial list that could replace the
-        // clocks configured on the watch.
+        // guess codes for other timezones. Unmapped clocks abort the
+        // send (see mapWorldClockCodes) instead of sending a partial
+        // list that could replace the clocks configured on the watch.
     }};
+
+    // The watch holds at most 20 world clocks (evidenced on device:
+    // adding cities on the watch stops at 20). A report or a send
+    // list beyond that cannot be the watch's own list.
+    public static final int WORLD_CLOCK_MAX = 20;
+
+    // Rows this sync created carry this prefix in their world clock
+    // id. Only those rows are sync-owned: user-created rows have a
+    // random UUID instead (ConfigureWorldClocks) and are never
+    // deleted or relabelled by the receive sync.
+    private static final String WORLD_CLOCK_DB_PREFIX = "xiaomi_wc_";
+
+    // Display name of each evidenced code as the watch names the
+    // city, which is not always the timezone's city part (Cape Town
+    // is in the Johannesburg timezone, Wellington in Auckland, and
+    // so on). Keyed by timezone id, matching WORLD_CLOCK_CODES.
+    private static final Map<String, String> WORLD_CLOCK_LABELS = new HashMap<String, String>() {{
+        put("Europe/Lisbon", "Lisbon");
+        put("Australia/Sydney", "Sydney");
+        put("Pacific/Auckland", "Wellington");
+        put("America/Los_Angeles", "Los Angeles");
+        put("America/Chicago", "Chicago");
+        put("Europe/London", "London");
+        put("Asia/Yangon", "Yangon");
+        put("Africa/Johannesburg", "Cape Town");
+        put("Europe/Paris", "Paris");
+        put("America/Sao_Paulo", "Rio de Janeiro");
+        put("Africa/Cairo", "Cairo");
+        put("Asia/Dubai", "Dubai");
+        put("Europe/Moscow", "Moscow");
+        put("Asia/Kolkata", "New Delhi");
+        put("Asia/Karachi", "Islamabad");
+        put("Asia/Bangkok", "Bangkok");
+        put("Asia/Singapore", "Singapore");
+        put("Asia/Hong_Kong", "Hong Kong");
+        put("Asia/Shanghai", "Beijing");
+        put("Asia/Seoul", "Seoul");
+        put("Asia/Tokyo", "Tokyo");
+        put("Asia/Tehran", "Tehran");
+        put("Europe/Athens", "Athens");
+        put("Pacific/Honolulu", "Honolulu");
+        put("America/New_York", "New York");
+    }};
+
+    /** Display label for a code the watch reported: the watch's city
+     * name for evidenced codes, the code itself when unmapped (never
+     * a guessed city). */
+    public static String worldClockLabelForCode(final String code) {
+        final String timeZoneId = timeZoneForWorldClockCode(code);
+        if (timeZoneId == null) {
+            return code;
+        }
+        final String label = WORLD_CLOCK_LABELS.get(timeZoneId);
+        return label != null ? label : timeZoneId;
+    }
+
+    /** Short code shown beside the label, derived from the label. */
+    public static String worldClockShortCode(final String label) {
+        return label.length() > 3
+                ? label.substring(0, 3).toUpperCase(java.util.Locale.ROOT)
+                : label.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** Watch city name to relabel a sync-owned row to, or null when
+     * no relabel applies. Only rows still carrying an auto-generated
+     * label (the code itself, or the timezone's city part such as
+     * Johannesburg or Sao_Paulo) are relabelled; a label the user
+     * edited, a user-created row, and a row whose timezone the user
+     * changed away from the code's timezone are all left alone. */
+    public static String relabeledWorldClockLabel(final String worldClockId,
+                                                  final String storedTimeZoneId,
+                                                  final String currentLabel) {
+        if (worldClockId == null
+                || !worldClockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+            return null;
+        }
+        final String code = worldClockId.substring(WORLD_CLOCK_DB_PREFIX.length());
+        final String timeZoneId = timeZoneForWorldClockCode(code);
+        if (timeZoneId == null
+                || !(code.equals(storedTimeZoneId)
+                     || timeZoneId.equals(storedTimeZoneId))) {
+            return null;
+        }
+        final String label = worldClockLabelForCode(code);
+        if (label.equals(currentLabel)) {
+            return null;
+        }
+        final String autoLabel = timeZoneId.substring(timeZoneId.lastIndexOf('/') + 1);
+        if (code.equals(currentLabel) || autoLabel.equals(currentLabel)) {
+            return label;
+        }
+        return null;
+    }
+
+    /** Whether a reported code list is trustworthy enough to delete
+     * stale sync-owned rows against. Fail closed: an empty report
+     * (which a malformed or partial message could also produce), a
+     * report beyond the watch's 20-city limit, a duplicate, or a
+     * code outside the evidenced C<number> shape never deletes
+     * anything. Additions still happen; only deletion is gated. */
+    public static boolean isTrustworthyWorldClockReport(final List<String> codes) {
+        if (codes == null || codes.isEmpty() || codes.size() > WORLD_CLOCK_MAX) {
+            return false;
+        }
+        final Set<String> seen = new HashSet<>();
+        for (final String code : codes) {
+            if (code == null || !code.matches("C[0-9]+") || !seen.add(code)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether a stored row is a stale sync-owned row: created by
+     * this sync for a code the watch no longer reports, under a
+     * trustworthy report. User-created rows (UUID ids) and rows for
+     * reported codes are never stale, so unsent local edits survive
+     * the receive sync. */
+    public static boolean isStaleSyncedWorldClockRow(final String worldClockId,
+                                                     final List<String> reportedCodes) {
+        if (!isTrustworthyWorldClockReport(reportedCodes)
+                || worldClockId == null
+                || !worldClockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+            return false;
+        }
+        final String code = worldClockId.substring(WORLD_CLOCK_DB_PREFIX.length());
+        return code.matches("C[0-9]+") && !reportedCodes.contains(code);
+    }
+
+    /** Timezone ids with duplicates removed, order preserved, so a
+     * duplicated row cannot send the same city twice. */
+    public static java.util.List<String> deduplicatedTimeZoneIds(
+            final java.util.List<String> timeZoneIds) {
+        return new java.util.ArrayList<>(
+                new java.util.LinkedHashSet<>(timeZoneIds));
+    }
 
     public static String worldClockCodeFor(final String timeZoneId) {
         return WORLD_CLOCK_CODES.get(timeZoneId);
@@ -534,9 +676,26 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
     }
 
     public void onSetWorldClocks(final ArrayList<? extends WorldClock> clocks) {
-        final java.util.List<String> timeZoneIds = new java.util.ArrayList<>(clocks.size());
+        final java.util.List<String> selectedTimeZoneIds = new java.util.ArrayList<>(clocks.size());
         for (final WorldClock clock : clocks) {
-            timeZoneIds.add(clock.getTimeZoneId());
+            selectedTimeZoneIds.add(clock.getTimeZoneId());
+        }
+        final java.util.List<String> timeZoneIds =
+                deduplicatedTimeZoneIds(selectedTimeZoneIds);
+        if (timeZoneIds.size() > WORLD_CLOCK_MAX) {
+            // The watch holds at most 20 cities, so a longer list is
+            // stale phone-side accumulation, not a list the watch
+            // ever held. Sending it would overwrite the watch's
+            // cities; abort instead and let the receive sync (the
+            // watch's reported list is the truth) clean the rows up.
+            LOG.warn("Not sending world clocks: {} cities exceeds the watch limit {}",
+                    timeZoneIds.size(), WORLD_CLOCK_MAX);
+            XiaomiConnectionDiagnostics.note("worldClocks send aborted tooMany="
+                    + timeZoneIds.size() + " max=" + WORLD_CLOCK_MAX);
+            GB.toast(GBApplication.getContext(),
+                    R.string.xiaomi_world_clocks_too_many,
+                    Toast.LENGTH_LONG, GB.WARN);
+            return;
         }
         final java.util.List<String> codes = mapWorldClockCodes(timeZoneIds);
         if (codes == null) {
@@ -595,53 +754,99 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
 
     // The world-clock screen reads only the database, so received
     // clocks must be persisted or the screen stays empty even when
-    // the watch reports clocks. Add missing entries only: never
-    // delete database entries the watch did not report (they may be
-    // unsent local edits), and never guess a city for an unmapped
-    // code (stored by code, see storedTimeZoneIdForWorldClockCode).
+    // the watch reports clocks. The watch's reported list is the
+    // truth: missing entries are added, and stale sync-owned rows
+    // (xiaomi_wc_<code> for a code the watch no longer reports) are
+    // deleted, so cities removed on the watch do not accumulate on
+    // the phone forever. Deletion is deliberately narrow, because
+    // it is the destructive direction:
+    // - only sync-owned rows are deleted; user-created rows (UUID
+    //   ids, possibly unsent local edits) are kept and counted;
+    // - only under a trustworthy report (see
+    //   isTrustworthyWorldClockReport): an empty, oversized,
+    //   duplicated or malformed report deletes nothing;
+    // - rows are scoped to this device and user by
+    //   DBHelper.getWorldClocks;
+    // - nothing is sent to the watch from here, and the send path
+    //   keeps its all-or-nothing protection, so this cleanup can
+    //   never overwrite the watch's cities.
+    // Unmapped codes are never assigned a guessed city (stored by
+    // code, see storedTimeZoneIdForWorldClockCode). The sync is
+    // idempotent: a failure part-way is retried on the next report
+    // and converges to the reported list.
     private void syncWorldClocksToDb(final List<String> codes) {
         try {
             final List<nodomain.freeyourgadget.gadgetbridge.entities.WorldClock> existing =
                     DBHelper.getWorldClocks(getSupport().getDevice());
-            final Set<String> existingTimeZoneIds = new HashSet<>();
-            final Set<String> existingIds = new HashSet<>();
-            for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : existing) {
-                existingTimeZoneIds.add(clock.getTimeZoneId());
-                existingIds.add(clock.getWorldClockId());
-            }
             int added = 0;
+            int removed = 0;
             int unmapped = 0;
             int upgraded = 0;
+            int relabeled = 0;
+            int keptLocal = 0;
             try (DBHandler db = GBApplication.acquireDB()) {
-                // Rows stored by code before that code was evidenced
-                // take the real timezone now, or the screen would keep
-                // showing the code after the mapping was added.
-                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : existing) {
-                    final String clockId = clock.getWorldClockId();
-                    if (clockId == null || !clockId.startsWith("xiaomi_wc_")) {
-                        continue;
-                    }
-                    final String code = clockId.substring("xiaomi_wc_".length());
-                    final String upgrade = placeholderUpgradeTimeZoneId(clock.getTimeZoneId(), code);
-                    if (upgrade == null || existingTimeZoneIds.contains(upgrade)) {
-                        continue;
-                    }
-                    final String label = upgrade.substring(upgrade.lastIndexOf('/') + 1);
-                    clock.setTimeZoneId(upgrade);
-                    clock.setLabel(label);
-                    clock.setCode(label.length() > 3 ? label.substring(0, 3).toUpperCase(java.util.Locale.ROOT) : label.toUpperCase(java.util.Locale.ROOT));
-                    DBHelper.store(clock);
-                    existingTimeZoneIds.remove(code);
-                    existingTimeZoneIds.add(upgrade);
-                    upgraded++;
-                }
                 final DaoSession daoSession = db.getDaoSession();
                 final Device device = DBHelper.getDevice(getSupport().getDevice(), daoSession);
                 final User user = DBHelper.getUser(daoSession);
                 if (device == null || user == null) {
                     return;
                 }
-                for (final String code : new HashSet<>(codes)) {
+                // Delete stale sync-owned rows first, so the sets
+                // below describe only rows that survive. The loaded
+                // list itself is not mutated; survivors are collected.
+                final List<nodomain.freeyourgadget.gadgetbridge.entities.WorldClock> survivors =
+                        new ArrayList<>();
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : existing) {
+                    if (isStaleSyncedWorldClockRow(clock.getWorldClockId(), codes)) {
+                        daoSession.delete(clock);
+                        removed++;
+                    } else {
+                        survivors.add(clock);
+                        if (clock.getWorldClockId() == null
+                                || !clock.getWorldClockId().startsWith(WORLD_CLOCK_DB_PREFIX)) {
+                            keptLocal++;
+                        }
+                    }
+                }
+                final Set<String> existingTimeZoneIds = new HashSet<>();
+                final Set<String> existingIds = new HashSet<>();
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : survivors) {
+                    existingTimeZoneIds.add(clock.getTimeZoneId());
+                    existingIds.add(clock.getWorldClockId());
+                }
+                // Rows stored by code before that code was evidenced
+                // take the real timezone now, or the screen would keep
+                // showing the code after the mapping was added. Rows
+                // still carrying an auto-generated label take the
+                // watch's city name (Cape Town, Wellington, ...).
+                for (final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock : survivors) {
+                    final String clockId = clock.getWorldClockId();
+                    if (clockId == null || !clockId.startsWith(WORLD_CLOCK_DB_PREFIX)) {
+                        continue;
+                    }
+                    final String code = clockId.substring(WORLD_CLOCK_DB_PREFIX.length());
+                    final String upgrade = placeholderUpgradeTimeZoneId(clock.getTimeZoneId(), code);
+                    if (upgrade != null && !existingTimeZoneIds.contains(upgrade)) {
+                        final String label = worldClockLabelForCode(code);
+                        clock.setTimeZoneId(upgrade);
+                        clock.setLabel(label);
+                        clock.setCode(worldClockShortCode(label));
+                        DBHelper.store(clock);
+                        existingTimeZoneIds.remove(code);
+                        existingTimeZoneIds.add(upgrade);
+                        upgraded++;
+                        continue;
+                    }
+                    final String relabel = relabeledWorldClockLabel(
+                            clockId, clock.getTimeZoneId(), clock.getLabel());
+                    if (relabel != null) {
+                        clock.setLabel(relabel);
+                        clock.setCode(worldClockShortCode(relabel));
+                        DBHelper.store(clock);
+                        relabeled++;
+                    }
+                }
+                for (final String code : new java.util.LinkedHashSet<>(codes)) {
                     if (code == null || code.isEmpty()) {
                         continue;
                     }
@@ -649,19 +854,17 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                     if (timeZoneForWorldClockCode(code) == null) {
                         unmapped++;
                     }
-                    final String id = "xiaomi_wc_" + code;
+                    final String id = WORLD_CLOCK_DB_PREFIX + code;
                     if (existingIds.contains(id) || existingTimeZoneIds.contains(timeZoneId)) {
                         continue;
                     }
-                    final String label = timeZoneId.contains("/")
-                            ? timeZoneId.substring(timeZoneId.lastIndexOf('/') + 1)
-                            : code;
+                    final String label = worldClockLabelForCode(code);
                     final nodomain.freeyourgadget.gadgetbridge.entities.WorldClock clock =
                             new nodomain.freeyourgadget.gadgetbridge.entities.WorldClock();
                     clock.setEnabled(true);
                     clock.setTimeZoneId(timeZoneId);
                     clock.setLabel(label);
-                    clock.setCode(label.length() > 3 ? label.substring(0, 3).toUpperCase(java.util.Locale.ROOT) : label.toUpperCase(java.util.Locale.ROOT));
+                    clock.setCode(worldClockShortCode(label));
                     clock.setDeviceId(device.getId());
                     clock.setUserId(user.getId());
                     clock.setWorldClockId(id);
@@ -671,9 +874,14 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
                     added++;
                 }
             }
-            if (added > 0 || unmapped > 0 || upgraded > 0) {
+            // keptLocal rides along in the note when something else
+            // changed; on its own it does not note every report.
+            if (added > 0 || removed > 0 || unmapped > 0 || upgraded > 0
+                    || relabeled > 0) {
                 XiaomiConnectionDiagnostics.note("worldClocks synced added=" + added
-                        + " unmapped=" + unmapped + " upgraded=" + upgraded);
+                        + " removed=" + removed
+                        + " unmapped=" + unmapped + " upgraded=" + upgraded
+                        + " relabeled=" + relabeled + " keptLocal=" + keptLocal);
             }
         } catch (final Exception e) {
             LOG.error("Error syncing world clocks to database", e);

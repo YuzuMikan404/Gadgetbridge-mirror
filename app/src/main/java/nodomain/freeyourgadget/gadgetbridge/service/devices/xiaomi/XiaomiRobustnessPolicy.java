@@ -990,8 +990,12 @@ public final class XiaomiRobustnessPolicy {
      * schedule subtypes 3, 5 and 13, so a watch-side schedule
      * change that arrives under one of them is evidenced instead
      * of vanishing into the bounded generic unhandled list),
-     * notification 3/4, system 47/59, RPK launch/session/message,
-     * and every calendar command. */
+     * notification 3/4, system 25/27/34 (raise-to-wake set,
+     * simple-widgets set and DND status: proto-comment numbers
+     * only, never sent; counted here on every path including
+     * pre-auth drops, with the numeric content recorded by the
+     * system service when it is processed), system 47/59, RPK
+     * launch/session/message, and every calendar command. */
     public static boolean isWatchedUnknown(final int type, final int subtype) {
         if (type == 12) {
             return true;

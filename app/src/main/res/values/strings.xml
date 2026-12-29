@@ -6382,7 +6382,7 @@ The result is the average of all the measurements.</string>
         <item>SINGLE_3S (probe +3 s, init +10 s)</item>
         <item>SINGLE_5S (probe +5 s, init +10 s)</item>
     </string-array>
-    <string-array name="debug_xiaomi_condition_values">
+    <string-array name="debug_xiaomi_condition_values" translatable="false">
         <item>BASELINE</item>
         <item>NO_WINDOW</item>
         <item>NO_RETRY</item>
@@ -6403,7 +6403,13 @@ The result is the average of all the measurements.</string>
     <string name="debug_xiaomi_manual_travel_summary">Alternative until the activity file layout is evidenced. Whole minutes. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
     <string name="debug_xiaomi_manual_workout_title">Workout memo</string>
     <string name="debug_xiaomi_manual_workout_summary">Watch workout types are shown read-only in the report; editing on the watch has no evidenced command yet. This memo is stored only on this phone and never shared.</string>
+    <string name="debug_xiaomi_condition_current">Current: %1$s</string>
+    <string name="debug_xiaomi_report_guide">How to read this (screen-only guide; the shared report below stays as it is)\n- The verdict line near the top (Last N connection(s)): in how many of the recent connections the battery level arrived within 30 seconds. If all three did, it says 3/3 PASS.\n- Lines starting with #: one record per connection. authenticated is the time until authentication completed, battery is the time until the battery level arrived.\n- notes: record notes. codes=[...] lists the world clock city codes the watch reported; share it as it is.\n- Counters: counts for the latest connection. received, processed, unknown commands, parseFailures, decryptFailures, notificationsSent.\n- Findings: verdicts about the latest connection.\n- Settings UI and notification checks: settings display and notification check results.\n- Next checks: watch-side operations to try one at a time. For world clocks, add cities on the watch (up to 20), reconnect, then share this report once.\n- Capability responses: responded, not sent, requested with no response yet, requested but dropped by the send window, or not requested in this connection.\n- Manual records and below are shown on this screen only and are not shared.</string>
+    <string name="debug_xiaomi_phone_alarm_companion_title">Phone alarm / companion (screen only)</string>
+    <string name="debug_xiaomi_next_phone_alarm">"  next phone alarm: %1$s"</string>
+    <string name="debug_xiaomi_companion_associations">"  companion associations: %1$s (pair from the device list if the warning is shown)"</string>
     <string name="xiaomi_world_clocks_unsupported">World clocks were not sent: some selected cities are not supported yet</string>
+    <string name="xiaomi_world_clocks_too_many">World clocks were not sent: the watch holds at most 20 cities. Reconnect so the list can sync from the watch first</string>
     <string name="device_mac_address">MAC address</string>
     <string name="database">Database</string>
     <string name="file_export">Export</string>

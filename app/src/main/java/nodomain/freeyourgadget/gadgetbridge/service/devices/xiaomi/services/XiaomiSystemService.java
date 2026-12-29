@@ -17,6 +17,9 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services;
 
+import android.app.NotificationManager;
+import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -98,14 +101,26 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
     public static final int CMD_SILENT_MODE_GET = 43;
     public static final int CMD_SILENT_MODE_SET_FROM_PHONE = 44;
     public static final int CMD_SILENT_MODE_SET_FROM_WATCH = 45;
+    // Vibration patterns are fetched by the existing vibration
+    // screen (XiaomiVibrationManager); the preset/test subtypes
+    // below are proto-comment numbers, recorded only if the watch
+    // sends them on its own, never sent by this code.
+    public static final int CMD_VIBRATION_PATTERNS_GET = 46;
+    public static final int CMD_VIBRATION_SET_PRESET = 47;
+    public static final int CMD_VIBRATION_TEST = 59;
     public static final int CMD_WIDGET_SCREENS_GET = 51;
     public static final int CMD_WIDGET_SCREENS_SET = 52;
     public static final int CMD_WIDGET_PARTS_GET = 53;
     public static final int CMD_DEVICE_STATE_GET = 78;
     // Receive-only: these numbers come from the proto comments, so they are
     // never sent. If a watch sends them on its own, record instead of warn.
+    // The set/status neighbours (25/27/34) are recorded the same way and
+    // are also counted as watched unknowns on every dispatch path.
     public static final int CMD_RAISE_TO_WAKE_GET = 24;
+    public static final int CMD_RAISE_TO_WAKE_SET = 25;
+    public static final int CMD_SIMPLE_WIDGETS_SET = 27;
     public static final int CMD_SIMPLE_WIDGETS_GET = 28;
+    public static final int CMD_DND_STATUS = 34;
     public static final int CMD_DEVICE_STATE = 79;
 
     // Action key: re-fetch the settings below when the device settings
@@ -163,6 +178,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().sendCommand("get widget parts", COMMAND_TYPE, CMD_WIDGET_PARTS_GET);
         getSupport().sendCommand("get workout types", COMMAND_TYPE, CMD_WORKOUT_TYPES_GET);
         markSettingsFetched();
+        recordPhoneDndEnvironment();
 
         // The initial battery request can be dropped with the rest of the initialization
         // burst on some watches, leaving the level unknown until the next polling interval.
@@ -218,11 +234,22 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 LOG.debug("Got set DND, status={}", cmd.getSystem().getDndStatus());
                 XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_DND_MODE_SET,
-                        "dndStatus=" + cmd.getSystem().getDndStatus()
-                                + " hasDndStatus=" + cmd.getSystem().hasDndStatus());
+                        dndStatusDetail(cmd));
+                return XiaomiRobustnessPolicy.HandleResult.HANDLED;
+            case CMD_DND_STATUS:
+                // Record only (proto-comment number, never sent):
+                // counted as a watched unknown by the dispatcher;
+                // the numeric content is recorded here.
+                if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_DND_STATUS,
+                        dndStatusDetail(cmd));
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MISC_SETTING_SET:
                 LOG.debug("Got misc setting set ack, status={}", cmd.getStatus());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_MISC_SETTING_SET,
+                        "ack status=" + (cmd.hasStatus() ? cmd.getStatus() : -1)
+                                + " hasMiscSettingSet=" + (cmd.hasSystem()
+                                        && cmd.getSystem().hasMiscSettingSet()));
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MISC_SETTING_GET:
                 // Record only. This request is never sent by this code (the
@@ -231,40 +258,40 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 LOG.debug("Got misc setting get response, hasMiscSettingSet={}",
                         cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet());
                 if (!(cmd.hasSystem() && cmd.getSystem().hasMiscSettingSet())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
-                recordMiscSettingNotes(cmd.getSystem().getMiscSettingSet());
+                recordMiscSettingNotes(cmd.getSystem().getMiscSettingSet(),
+                        CMD_MISC_SETTING_GET);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_RAISE_TO_WAKE_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasRaiseToWake())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
+            case CMD_RAISE_TO_WAKE_SET:
+                // Record only (proto-comment numbers, never sent).
+                // The set neighbour is also counted as a watched
+                // unknown by the dispatcher.
+                if (!(cmd.hasSystem() && cmd.getSystem().hasRaiseToWake())) {
+                    XiaomiConnectionDiagnostics.onUnsent3Evidence(cmd.getSubtype(),
+                            "raiseToWake absent hasSystem=" + cmd.hasSystem());
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
+                }
                 final XiaomiSystem.RaiseToWake raise = cmd.getSystem().getRaiseToWake();
                 XiaomiConnectionDiagnostics.note("raiseToWake mode="
                         + (raise.hasMode() ? raise.getMode() : -1)
                         + " start=" + raise.hasStart() + " end=" + raise.hasEnd());
-                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_RAISE_TO_WAKE_GET,
-                        "mode=" + (raise.hasMode() ? raise.getMode() : -1)
-                                + " start=" + (raise.hasStart()
-                                        ? raise.getStart().getHour() + ":" + raise.getStart().getMinute() : "absent")
-                                + " end=" + (raise.hasEnd()
-                                        ? raise.getEnd().getHour() + ":" + raise.getEnd().getMinute() : "absent")
-                                + " unknownFields=" + raise.getUnknownFields().asMap().size());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(cmd.getSubtype(),
+                        raiseToWakeDetail(raise));
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SIMPLE_WIDGETS_GET:
-                if (!(cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
-                final XiaomiSystem.SimpleWidgets sw = cmd.getSystem().getSimpleWidgets();
-                XiaomiConnectionDiagnostics.note("simpleWidgets count=" + sw.getSimpleWidgetCount());
-                final StringBuilder swSb = new StringBuilder("count=")
-                        .append(sw.getSimpleWidgetCount())
-                        .append(" unk2=").append(sw.hasUnk2() ? sw.getUnk2() : -1)
-                        .append(" unk3=").append(sw.hasUnk3() ? sw.getUnk3() : -1)
-                        .append(" items=");
-                for (int i = 0; i < sw.getSimpleWidgetCount() && i < 30; i++) {
-                    final XiaomiSystem.SimpleWidget w = sw.getSimpleWidget(i);
-                    if (i > 0) swSb.append('/');
-                    swSb.append(w.hasUnk1() ? w.getUnk1() : -1).append(':')
-                            .append(w.hasEnabled() ? (w.getEnabled() ? 1 : 0) : -1).append(':')
-                            .append(w.hasUnk3() ? w.getUnk3() : -1);
+            case CMD_SIMPLE_WIDGETS_SET:
+                // Record only (proto-comment numbers, never sent).
+                // The set neighbour is also counted as a watched
+                // unknown by the dispatcher.
+                if (!(cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets())) {
+                    XiaomiConnectionDiagnostics.onUnsent3Evidence(cmd.getSubtype(),
+                            "simpleWidgets absent hasSystem=" + cmd.hasSystem());
+                    return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 }
-                swSb.append(" unknownFields=").append(sw.getUnknownFields().asMap().size());
-                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_SIMPLE_WIDGETS_GET, swSb.toString());
+                XiaomiConnectionDiagnostics.note("simpleWidgets count="
+                        + cmd.getSystem().getSimpleWidgets().getSimpleWidgetCount());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(cmd.getSubtype(),
+                        simpleWidgetsDetail(cmd.getSystem().getSimpleWidgets()));
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CAMERA_REMOTE_GET:
                 if (!(cmd.hasSystem() && cmd.getSystem().hasCamera())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -586,8 +613,86 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().evaluateGBDeviceEvent(eventUpdatePreferences);
     }
 
-    /** Diagnostics notes only: presence and numeric values, no settings change. */
-    private void recordMiscSettingNotes(final XiaomiSystem.MiscSettingSet miscSettingSet) {
+    // --- Unsent-3 record-only evidence details -------------------
+    // Numeric skeleton only. The protobuf lite runtime exposes no
+    // unknown-field accessor, so each detail carries the
+    // sub-message serialized size instead: an extra field the
+    // proto does not declare (for example a sensitivity value)
+    // shows up as a size the known fields cannot account for.
+
+    private static String dndStatusDetail(final XiaomiProto.Command cmd) {
+        final XiaomiSystem.System system = cmd.getSystem();
+        return "hasDndStatus=" + system.hasDndStatus()
+                + " status=" + (system.hasDndStatus()
+                        && system.getDndStatus().hasStatus()
+                        ? system.getDndStatus().getStatus() : -1)
+                + " cmdStatus=" + (cmd.hasStatus() ? cmd.getStatus() : -1)
+                + " bytes=" + (system.hasDndStatus()
+                        ? system.getDndStatus().getSerializedSize() : -1);
+    }
+
+    private static String raiseToWakeDetail(final XiaomiSystem.RaiseToWake raise) {
+        return "mode=" + (raise.hasMode() ? raise.getMode() : -1)
+                + " start=" + (raise.hasStart()
+                        ? raise.getStart().getHour() + ":" + raise.getStart().getMinute()
+                        : "absent")
+                + " end=" + (raise.hasEnd()
+                        ? raise.getEnd().getHour() + ":" + raise.getEnd().getMinute()
+                        : "absent")
+                + " bytes=" + raise.getSerializedSize();
+    }
+
+    private static String simpleWidgetsDetail(final XiaomiSystem.SimpleWidgets sw) {
+        final StringBuilder sb = new StringBuilder("count=")
+                .append(sw.getSimpleWidgetCount())
+                .append(" unk2=").append(sw.hasUnk2() ? sw.getUnk2() : -1)
+                .append(" unk3=").append(sw.hasUnk3() ? sw.getUnk3() : -1)
+                .append(" items=");
+        for (int i = 0; i < sw.getSimpleWidgetCount() && i < 30; i++) {
+            final XiaomiSystem.SimpleWidget w = sw.getSimpleWidget(i);
+            if (i > 0) sb.append('/');
+            sb.append(w.hasUnk1() ? w.getUnk1() : -1).append(':')
+                    .append(w.hasEnabled() ? (w.getEnabled() ? 1 : 0) : -1).append(':')
+                    .append(w.hasUnk3() ? w.getUnk3() : -1)
+                    .append(':').append(w.getSerializedSize());
+        }
+        if (sw.getSimpleWidgetCount() > 30) sb.append("/more");
+        return sb.append(" bytes=").append(sw.getSerializedSize()).toString();
+    }
+
+    /** Phone-side DND environment, recorded once per connection
+     * so a missing DND-sync report can be told apart from the
+     * phone side being unable to sync (Android version,
+     * notification-policy access, current interruption filter).
+     * Numbers and flags only. */
+    private void recordPhoneDndEnvironment() {
+        try {
+            final NotificationManager nm = (NotificationManager) getSupport()
+                    .getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            XiaomiConnectionDiagnostics.onUnsent3Evidence(-1,
+                    "phoneEnv sdk=" + Build.VERSION.SDK_INT
+                            + " policyAccess=" + (nm != null
+                                    && nm.isNotificationPolicyAccessGranted() ? 1 : 0)
+                            + " interruptionFilter=" + (nm != null
+                                    ? nm.getCurrentInterruptionFilter() : -1));
+        } catch (final Exception e) {
+            LOG.debug("Could not record phone DND environment", e);
+        }
+    }
+
+    /** Diagnostics notes only: presence and numeric values, no settings change.
+     * The source subtype (misc get 14 vs from-band 42) is recorded with
+     * the evidence, so the origin of a DND-sync value stays visible. */
+    private void recordMiscSettingNotes(final XiaomiSystem.MiscSettingSet miscSettingSet,
+                                        final int sourceSubtype) {
+        XiaomiConnectionDiagnostics.onUnsent3Evidence(sourceSubtype,
+                "misc dndSync=" + (miscSettingSet.hasDndSync()
+                        ? String.valueOf(miscSettingSet.getDndSync().hasEnabled()
+                                ? miscSettingSet.getDndSync().getEnabled() : -1)
+                        : "absent")
+                        + " wearingMode=" + miscSettingSet.hasWearingMode()
+                        + " miscNotif=" + miscSettingSet.hasMiscNotificationSettings()
+                        + " bytes=" + miscSettingSet.getSerializedSize());
         if (miscSettingSet.hasDndSync()) {
             XiaomiConnectionDiagnostics.note("dndSync enabled="
                     + (miscSettingSet.getDndSync().hasEnabled()
@@ -608,13 +713,6 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                     + " onlyWhenWorn="
                     + (misc.hasOnlyWhenWorn() ? misc.getOnlyWhenWorn() : -1));
         }
-        XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_MISC_SETTING_GET,
-                "dndSync=" + (miscSettingSet.hasDndSync()
-                        ? String.valueOf(miscSettingSet.getDndSync().hasEnabled()
-                                ? miscSettingSet.getDndSync().getEnabled() : -1) : "absent")
-                        + " wearingMode=" + miscSettingSet.hasWearingMode()
-                        + " miscNotif=" + miscSettingSet.hasMiscNotificationSettings()
-                        + " unknownFields=" + miscSettingSet.getUnknownFields().asMap().size());
     }
 
     /** Re-fetch existing settings GETs on settings-screen entry, throttled. */
@@ -635,7 +733,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
 
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences();
 
-        recordMiscSettingNotes(miscSettingSet);
+        recordMiscSettingNotes(miscSettingSet, CMD_MISC_SETTING_SET_FROM_BAND);
 
         if (miscSettingSet.hasWearingMode()) {
             final String wearMode;
@@ -843,6 +941,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         final String prefValue = StringUtils.join(",", enabledScreens.toArray(new String[0])).toString();
 
         XiaomiConnectionDiagnostics.note("displayItems count=" + displayItems.getDisplayItemCount());
+        recordDisplayItemsSummary(displayItems);
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 .withPreference(XiaomiPreferences.FEAT_DISPLAY_ITEMS, displayItems.getDisplayItemCount() > 0)
                 .withPreference(DeviceSettingsUtils.getPrefPossibleValuesKey(HuamiConst.PREF_DISPLAY_ITEMS_SORTABLE), allScreensPrefValue)
@@ -851,6 +950,31 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 .withPreference(HuamiConst.PREF_DISPLAY_ITEMS_SORTABLE, prefValue);
 
         getSupport().evaluateGBDeviceEvent(eventUpdatePreferences);
+    }
+
+    /** Latest-only layout summary (record only): counts, flags
+     * and app codes in order; names are never recorded. */
+    private void recordDisplayItemsSummary(final XiaomiSystem.DisplayItems displayItems) {
+        int disabled = 0, inMore = 0, settings = 0;
+        final StringBuilder codes = new StringBuilder();
+        for (int i = 0; i < displayItems.getDisplayItemCount(); i++) {
+            final XiaomiSystem.DisplayItem item = displayItems.getDisplayItem(i);
+            if (item.hasDisabled() && item.getDisabled()) disabled++;
+            if (item.hasInMoreSection() && item.getInMoreSection()) inMore++;
+            if (item.hasIsSettings() && item.getIsSettings() == 1) settings++;
+            if (i < 40) {
+                if (codes.length() > 0) codes.append('/');
+                codes.append(item.hasCode() ? item.getCode() : "?")
+                        .append(':').append(item.hasDisabled() && item.getDisabled() ? 0 : 1)
+                        .append(':').append(item.hasInMoreSection() && item.getInMoreSection() ? 1 : 0)
+                        .append(':').append(item.hasUnknown5() ? item.getUnknown5() : -1);
+            }
+        }
+        XiaomiConnectionDiagnostics.onLayoutSummary("displayItems count="
+                + displayItems.getDisplayItemCount() + " disabled=" + disabled
+                + " inMore=" + inMore + " settings=" + settings
+                + " bytes=" + displayItems.getSerializedSize()
+                + " codes=" + codes);
     }
 
     private void handleWorkoutTypes(final XiaomiSystem.WorkoutTypes workoutTypes) {
@@ -1055,9 +1179,40 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
         getSupport().sendCommand("request battery state", COMMAND_TYPE, CMD_BATTERY);
     }
 
+    /** Latest-only layout summary (record only): screen ids,
+     * layouts and part counts; titles and app ids are never
+     * recorded. */
+    private void recordWidgetScreensSummary(final XiaomiSystem.WidgetScreens widgetScreens) {
+        final StringBuilder screens = new StringBuilder();
+        for (int i = 0; i < widgetScreens.getWidgetScreenCount() && i < 20; i++) {
+            final XiaomiSystem.WidgetScreen screen = widgetScreens.getWidgetScreen(i);
+            if (i > 0) screens.append('/');
+            screens.append(screen.hasId() ? screen.getId() : -1).append(':')
+                    .append(screen.hasLayout() ? screen.getLayout() : -1).append(':')
+                    .append(screen.getWidgetPartCount());
+        }
+        final String caps = widgetScreens.hasWidgetsCapabilities()
+                ? " min=" + (widgetScreens.getWidgetsCapabilities().hasMinWidgets()
+                        ? widgetScreens.getWidgetsCapabilities().getMinWidgets() : -1)
+                        + " max=" + (widgetScreens.getWidgetsCapabilities().hasMaxWidgets()
+                        ? widgetScreens.getWidgetsCapabilities().getMaxWidgets() : -1)
+                        + " layoutStyles=" + (widgetScreens.getWidgetsCapabilities()
+                                .hasSupportedLayoutStyles()
+                                ? widgetScreens.getWidgetsCapabilities()
+                                        .getSupportedLayoutStyles() : -1)
+                : " caps=absent";
+        XiaomiConnectionDiagnostics.onLayoutSummary("widgetScreens count="
+                + widgetScreens.getWidgetScreenCount()
+                + " isFullList=" + (widgetScreens.hasIsFullList()
+                        ? widgetScreens.getIsFullList() : -1)
+                + caps + " bytes=" + widgetScreens.getSerializedSize()
+                + " screens=" + screens);
+    }
+
     private void handleWidgetScreens(final XiaomiSystem.WidgetScreens widgetScreens) {
         LOG.debug("Got {} widget screens", widgetScreens.getWidgetScreenCount());
         XiaomiConnectionDiagnostics.note("widgetScreens count=" + widgetScreens.getWidgetScreenCount());
+        recordWidgetScreensSummary(widgetScreens);
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 // FIXME we're just persisting the protobuf bytes - probably not a good idea
                 .withPreference(XiaomiPreferences.PREF_WIDGET_SCREENS, GB.hexdump(widgetScreens.toByteArray()));

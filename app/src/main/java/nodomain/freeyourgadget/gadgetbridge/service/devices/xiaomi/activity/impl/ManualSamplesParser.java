@@ -134,9 +134,8 @@ public class ManualSamplesParser extends XiaomiActivityParser {
                     // alternative until a real sample evidences the
                     // layout.
                     nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
-                            .XiaomiConnectionDiagnostics.event(
-                                    "blood pressure sample received length=" + length
-                                            + " layout not evidenced, value not recorded");
+                            .XiaomiConnectionDiagnostics
+                            .onBloodPressureSampleReceived(length);
                     buf.position(buf.position() + length);
                     continue;
                 default:

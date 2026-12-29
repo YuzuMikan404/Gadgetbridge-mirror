@@ -2060,6 +2060,14 @@ public class DeviceSpecificSettingsFragment extends AbstractPreferenceFragment i
 
     @Override
     public void onNavigateToScreen(@NonNull final PreferenceScreen preferenceScreen) {
+        if ("prefs_sleep_mode_schedule".equals(preferenceScreen.getKey())
+                && device != null && device.isInitialized()) {
+            // Re-read the sleep-mode schedule on entry (throttled
+            // in the device support): watch-side changes while
+            // connected are not reliably announced.
+            GBApplication.deviceService(device)
+                    .onReadConfiguration(PREF_SLEEP_MODE_SCHEDULE_ENABLED);
+        }
         if (DeviceSpecificSettingsScreen.DEVELOPER.getKey().equals(preferenceScreen.getKey()) &&
             !GBApplication.getPrefs().getBoolean(PREF_DEVELOPER_SETTINGS_WARNING_ACCEPTED, false)) {
             showDeveloperSettingsWarning(preferenceScreen);

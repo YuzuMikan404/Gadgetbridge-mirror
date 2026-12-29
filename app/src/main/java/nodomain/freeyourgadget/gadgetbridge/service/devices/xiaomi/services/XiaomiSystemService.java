@@ -217,6 +217,9 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             case CMD_DND_MODE_SET:
                 if (!cmd.hasSystem()) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
                 LOG.debug("Got set DND, status={}", cmd.getSystem().getDndStatus());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_DND_MODE_SET,
+                        "dndStatus=" + cmd.getSystem().getDndStatus()
+                                + " hasDndStatus=" + cmd.getSystem().hasDndStatus());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_MISC_SETTING_SET:
                 LOG.debug("Got misc setting set ack, status={}", cmd.getStatus());
@@ -236,11 +239,32 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                 XiaomiConnectionDiagnostics.note("raiseToWake mode="
                         + (raise.hasMode() ? raise.getMode() : -1)
                         + " start=" + raise.hasStart() + " end=" + raise.hasEnd());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_RAISE_TO_WAKE_GET,
+                        "mode=" + (raise.hasMode() ? raise.getMode() : -1)
+                                + " start=" + (raise.hasStart()
+                                        ? raise.getStart().getHour() + ":" + raise.getStart().getMinute() : "absent")
+                                + " end=" + (raise.hasEnd()
+                                        ? raise.getEnd().getHour() + ":" + raise.getEnd().getMinute() : "absent")
+                                + " unknownFields=" + raise.getUnknownFields().asMap().size());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_SIMPLE_WIDGETS_GET:
                 if (!(cmd.hasSystem() && cmd.getSystem().hasSimpleWidgets())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
-                XiaomiConnectionDiagnostics.note("simpleWidgets count="
-                        + cmd.getSystem().getSimpleWidgets().getSimpleWidgetCount());
+                final XiaomiSystem.SimpleWidgets sw = cmd.getSystem().getSimpleWidgets();
+                XiaomiConnectionDiagnostics.note("simpleWidgets count=" + sw.getSimpleWidgetCount());
+                final StringBuilder swSb = new StringBuilder("count=")
+                        .append(sw.getSimpleWidgetCount())
+                        .append(" unk2=").append(sw.hasUnk2() ? sw.getUnk2() : -1)
+                        .append(" unk3=").append(sw.hasUnk3() ? sw.getUnk3() : -1)
+                        .append(" items=");
+                for (int i = 0; i < sw.getSimpleWidgetCount() && i < 30; i++) {
+                    final XiaomiSystem.SimpleWidget w = sw.getSimpleWidget(i);
+                    if (i > 0) swSb.append('/');
+                    swSb.append(w.hasUnk1() ? w.getUnk1() : -1).append(':')
+                            .append(w.hasEnabled() ? (w.getEnabled() ? 1 : 0) : -1).append(':')
+                            .append(w.hasUnk3() ? w.getUnk3() : -1);
+                }
+                swSb.append(" unknownFields=").append(sw.getUnknownFields().asMap().size());
+                XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_SIMPLE_WIDGETS_GET, swSb.toString());
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CAMERA_REMOTE_GET:
                 if (!(cmd.hasSystem() && cmd.getSystem().hasCamera())) return XiaomiRobustnessPolicy.HandleResult.DROPPED_MISSING_REQUIRED;
@@ -584,6 +608,13 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
                     + " onlyWhenWorn="
                     + (misc.hasOnlyWhenWorn() ? misc.getOnlyWhenWorn() : -1));
         }
+        XiaomiConnectionDiagnostics.onUnsent3Evidence(CMD_MISC_SETTING_GET,
+                "dndSync=" + (miscSettingSet.hasDndSync()
+                        ? String.valueOf(miscSettingSet.getDndSync().hasEnabled()
+                                ? miscSettingSet.getDndSync().getEnabled() : -1) : "absent")
+                        + " wearingMode=" + miscSettingSet.hasWearingMode()
+                        + " miscNotif=" + miscSettingSet.hasMiscNotificationSettings()
+                        + " unknownFields=" + miscSettingSet.getUnknownFields().asMap().size());
     }
 
     /** Re-fetch existing settings GETs on settings-screen entry, throttled. */

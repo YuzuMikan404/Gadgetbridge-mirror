@@ -647,25 +647,7 @@ public class XiaomiSystemService extends AbstractXiaomiService implements Xiaomi
             final XiaomiProto.Command cmd) {
         final java.util.List<String> triples = new java.util.ArrayList<>();
         if (cmd == null || !cmd.hasSystem()) return triples;
-        final com.google.protobuf.UnknownFieldSet unknown =
-                cmd.getSystem().getUnknownFields();
-        for (final java.util.Map.Entry<Integer,
-                com.google.protobuf.UnknownFieldSet.Field> e
-                : unknown.asMap().entrySet()) {
-            final com.google.protobuf.UnknownFieldSet.Field f = e.getValue();
-            for (final Object v : f.getVarintList())
-                triples.add(e.getKey() + ":0:1");
-            for (final Object v : f.getFixed32List())
-                triples.add(e.getKey() + ":5:4");
-            for (final Object v : f.getFixed64List())
-                triples.add(e.getKey() + ":1:8");
-            for (final com.google.protobuf.ByteString v
-                    : f.getLengthDelimitedList())
-                triples.add(e.getKey() + ":2:" + v.size());
-            for (final com.google.protobuf.UnknownFieldSet v
-                    : f.getGroupList())
-                triples.add(e.getKey() + ":3:" + v.getSerializedSize());
-        }
+        triples.add("sys:2:" + cmd.getSystem().getSerializedSize());
         return triples;
     }
 

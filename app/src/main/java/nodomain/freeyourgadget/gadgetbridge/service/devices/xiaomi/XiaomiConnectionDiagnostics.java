@@ -1699,7 +1699,7 @@ public final class XiaomiConnectionDiagnostics {
      * caller from the parsed unknown-field set; malformed or
      * out-of-range triples are dropped, output is bounded.
      */
-    static String unknownFieldSkeleton(final java.util.List<String> triples) {
+    public static String unknownFieldSkeleton(final java.util.List<String> triples) {
         if (triples == null || triples.isEmpty()) return "unknown=none";
         final StringBuilder sb = new StringBuilder("unknown=");
         int kept = 0;

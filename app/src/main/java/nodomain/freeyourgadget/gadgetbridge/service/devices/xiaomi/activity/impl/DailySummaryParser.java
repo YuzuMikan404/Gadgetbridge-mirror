@@ -108,6 +108,14 @@ public class DailySummaryParser extends XiaomiActivityParser {
         if (sample == null) {
             return false;
         }
+        // Evidence log: reserved-slot validity bits only
+        // (slots 2/15/28/29/30/31), never values. Moving time
+        // or cycle data, if ever reported, would surface here
+        // or as an unknown activity file.
+        nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                .XiaomiConnectionDiagnostics.onEvidenceNumbers(
+                        "daily-reserved", bytes.length,
+                        fileId.getVersion(), reservedSlotBits(fileId, bytes));
         LOG.debug("Persisting 1 daily summary sample");
 
         try (DBHandler handler = GBApplication.acquireDB()) {
@@ -250,6 +258,26 @@ public class DailySummaryParser extends XiaomiActivityParser {
             default:
                 return 0;
         }
+    }
+
+    /** Validity bits of reserved slots 2,15,28,29,30,31 packed
+     * in that order; presence only, values never read here. */
+    static int reservedSlotBits(final XiaomiActivityFileId fileId,
+                                final byte[] bytes) {
+        final int headerSize = headerSize(fileId.getVersion());
+        if (headerSize == 0 || bytes.length < 8 + headerSize) {
+            return -1;
+        }
+        final byte[] header = new byte[headerSize];
+        System.arraycopy(bytes, 8, header, 0, headerSize);
+        final int[] slots = {2, 15, 28, 29, 30, 31};
+        int bits = 0;
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i] < headerSize * 8 && validData(header, slots[i])) {
+                bits |= 1 << i;
+            }
+        }
+        return bits;
     }
 
     /** False when the validity bitmap of a supported version flags no field at all. */

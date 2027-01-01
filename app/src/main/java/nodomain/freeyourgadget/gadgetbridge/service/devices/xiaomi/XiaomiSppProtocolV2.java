@@ -311,7 +311,6 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
         // ack progress, so they are not starved behind the head.
         final int limit = XiaomiRobustnessPolicy.effectiveWindowLimit(
                 deviceTxWin,
-                XiaomiConnectionDiagnostics.effectiveCondition().windowPacing,
                 XiaomiSppV2SendWindow.MAX_TRACKED_FRAMES);
         final int[] indices = XiaomiRobustnessPolicy.resendIndices(
                 frames.size(), limit, resendAttemptsWithoutAck++);
@@ -444,9 +443,8 @@ public class XiaomiSppProtocolV2 extends AbstractXiaomiSppProtocol {
             if (channel == XiaomiChannelHandler.Channel.ProtobufCommand) {
                 final int limit = XiaomiRobustnessPolicy.effectiveWindowLimit(
                         deviceTxWin,
-                        XiaomiConnectionDiagnostics.effectiveCondition().windowPacing,
                         XiaomiSppV2SendWindow.MAX_TRACKED_FRAMES);
-                if (limit >= 0 && !sendWindow.hasSpace(limit)) {
+                if (!sendWindow.hasSpace(limit)) {
                     if (System.currentTimeMillis() >= deadlineMs) {
                         XiaomiConnectionDiagnostics.onWindowDropped(
                                 commandType, commandSubtype);

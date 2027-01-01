@@ -46,6 +46,7 @@ import nodomain.freeyourgadget.gadgetbridge.entities.Device;
 import nodomain.freeyourgadget.gadgetbridge.entities.XiaomiActivityFile;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLETypeConversions;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiConnectionDiagnostics;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiPreferences;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.XiaomiSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi.services.XiaomiHealthService;
@@ -141,6 +142,10 @@ public class XiaomiActivityFileFetcher {
 
         final byte[] fileIdBytes = Arrays.copyOfRange(data, 0, 7);
         final XiaomiActivityFileId fileId = XiaomiActivityFileId.from(fileIdBytes);
+        // Evidence only: file numbers, relative time, length.
+        XiaomiConnectionDiagnostics.onActivityFileTimeline(
+                fileId.getTypeCode(), fileId.getSubtypeCode(),
+                fileId.getDetailTypeCode(), data.length);
 
         dumpBytesToExternalStorage(fileId, data);
 
@@ -151,6 +156,15 @@ public class XiaomiActivityFileFetcher {
         }
 
         final XiaomiActivityParser activityParser = XiaomiActivityParser.create(fileId, mHealthService.getSupport().getContext());
+        // Evidence log (numbers/length only, no timestamp or
+        // content): unknown file kinds are where cycle/moving
+        // paths would first appear.
+        nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                .XiaomiConnectionDiagnostics.onEvidenceNumbers(
+                        "activity-file", data.length,
+                        fileId.getTypeCode(), fileId.getSubtypeCode(),
+                        fileId.getDetailTypeCode(), fileId.getVersion(),
+                        activityParser == null ? 0 : 1);
         if (activityParser == null) {
             LOG.warn("Failed to find parser for {}", fileId);
             triggerNextFetch();

@@ -101,16 +101,6 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
     private final java.util.ArrayDeque<Object[]> heldPreAuthSends = new java.util.ArrayDeque<>();
     private volatile int linkGeneration = 0;
     private volatile long authSuccessMs = 0;
-    private volatile boolean singleProbePending = false;
-    private volatile long singleProbeSentMs = 0;
-    /** Condition of the current connection. A selected A/B
-     * condition applies to one connection only: it is consumed on
-     * the first authentication and the stored selection returns to
-     * BASELINE, so an experiment cannot silently carry over to
-     * later connections. Re-authentication within the same
-     * connection keeps the connection's condition. */
-    private volatile XiaomiRobustnessPolicy.Condition activeCondition = null;
-
     private String cachedFirmwareVersion = null;
     private XiaomiConnectionSupport connectionSupport = null;
     private SleepAsAndroidSender sleepAsAndroidSender;
@@ -271,8 +261,6 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
     public void onDisconnect() {
         linkGeneration++;
         synchronized (heldPreAuthSends) { heldPreAuthSends.clear(); }
-        singleProbePending = false;
-        activeCondition = null;
         XiaomiConnectionDiagnostics.event("link lost generation=" + linkGeneration);
         diagnosticsHandler.removeCallbacksAndMessages(null);
         XiaomiConnectionDiagnostics.onDisconnected();
@@ -305,12 +293,22 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         try {
             cmd = XiaomiProto.Command.parseFrom(plainValue);
         } catch (final Exception e) {
+            // Unparsable receive: still on the timeline, as -1:-1
+            // with its length only.
+            XiaomiConnectionDiagnostics.onCommandTimeline(false, -1, -1,
+                    plainValue == null ? 0 : plainValue.length);
             XiaomiConnectionDiagnostics.onParseFailure();
             XiaomiConnectionDiagnostics.onProcessed(
                     XiaomiRobustnessPolicy.HandleResult.FAILED, -1, -1);
             LOG.error("Failed to parse bytes as protobuf command payload", e);
             return;
         }
+        // Every received command goes on the detailed timeline
+        // before any gate below can drop it (unknown, unhandled
+        // and pre-auth drops included); length only, no content.
+        XiaomiConnectionDiagnostics.onCommandTimeline(false,
+                cmd.getType(), cmd.hasSubtype() ? cmd.getSubtype() : -1,
+                plainValue == null ? 0 : plainValue.length);
         if (!cmd.hasSubtype()) {
             XiaomiConnectionDiagnostics.onProcessed(
                     XiaomiRobustnessPolicy.HandleResult.DROPPED_NO_SUBTYPE, cmd.getType(), -1);
@@ -373,23 +371,12 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         XiaomiConnectionDiagnostics.onProcessed(result, cmd.getType(), cmd.getSubtype());
         if (result == XiaomiRobustnessPolicy.HandleResult.HANDLED
                 && XiaomiConnectionDiagnostics.isTracked(cmd.getType(), cmd.getSubtype())) {
-            final XiaomiRobustnessPolicy.Condition condition = activeCondition != null
-                    ? activeCondition : XiaomiRobustnessPolicy.Condition.BASELINE;
             final boolean firstBurst = authSuccessMs > 0
-                    && XiaomiRobustnessPolicy.isFirstBurst(condition,
+                    && XiaomiRobustnessPolicy.isFirstBurst(
                             System.currentTimeMillis() - authSuccessMs);
             XiaomiConnectionDiagnostics.onResponse(cmd.getType(), cmd.getSubtype());
             XiaomiConnectionDiagnostics.onCapabilityTiming(
                     cmd.getType(), cmd.getSubtype(), firstBurst);
-            if (singleProbePending
-                    && cmd.getType() == XiaomiSystemService.COMMAND_TYPE
-                    && cmd.getSubtype() == XiaomiSystemService.CMD_DEVICE_INFO) {
-                singleProbePending = false;
-                // Elapsed from probe send, not from session start.
-                XiaomiConnectionDiagnostics.onSingleProbeResponse(
-                        System.currentTimeMillis() - singleProbeSentMs);
-                XiaomiConnectionDiagnostics.event("single probe answered");
-            }
             if (cmd.getType() == XiaomiSystemService.COMMAND_TYPE
                     && cmd.getSubtype() == XiaomiSystemService.CMD_BATTERY && cmd.hasSystem()
                     && cmd.getSystem().hasPower() && cmd.getSystem().getPower().hasBattery()
@@ -646,21 +633,9 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
         LOG.info("onAuthSuccess");
         authSuccessMs = System.currentTimeMillis();
         final GBDevice device = getDeviceOrNull();
-        final boolean newConnection = XiaomiConnectionDiagnostics.onConnected(
+        XiaomiConnectionDiagnostics.onConnected(
                 device != null ? device.getAddress() : null);
-        activeCondition = XiaomiConnectionDiagnostics.effectiveCondition();
-        if (newConnection) {
-            if (activeCondition != XiaomiRobustnessPolicy.Condition.BASELINE) {
-                // One-shot: the next connection is BASELINE again
-                // unless a condition is selected again.
-                XiaomiConnectionDiagnostics.setCondition(
-                        XiaomiRobustnessPolicy.Condition.BASELINE);
-                XiaomiConnectionDiagnostics.event(
-                        "condition consumed one-shot, stored selection reset to BASELINE");
-            }
-        }
-        final XiaomiRobustnessPolicy.Condition condition = activeCondition;
-        XiaomiConnectionDiagnostics.event("auth success condition=" + condition.name());
+        XiaomiConnectionDiagnostics.event("auth success");
         getConnectionSpecificSupport().onAuthSuccess();
 
         // Battery and device info first: system service initializes
@@ -673,78 +648,25 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
                 ordered.add(service);
             }
         }
-        final int generation = linkGeneration;
-        if (condition.singleProbeMs >= 0) {
-            diagnosticsHandler.postDelayed(() -> {
-                if (generation != linkGeneration) return;
-                singleProbePending = true;
-                singleProbeSentMs = System.currentTimeMillis();
-                XiaomiConnectionDiagnostics.event("single probe sent");
-                sendCommand("single probe device info",
-                        XiaomiSystemService.COMMAND_TYPE,
-                        XiaomiSystemService.CMD_DEVICE_INFO);
-            }, condition.singleProbeMs);
-            // Close the probe answer window before full
-            // initialization starts, so a device-info answer to the
-            // initialization burst cannot be counted as a probe
-            // answer.
-            diagnosticsHandler.postDelayed(() -> {
-                if (generation != linkGeneration) return;
-                if (singleProbePending) {
-                    singleProbePending = false;
-                    XiaomiConnectionDiagnostics.event(
-                            "single probe window closed unanswered");
-                }
-            }, condition.initDelayMs);
-        }
-        long delay = condition.initDelayMs;
         for (final AbstractXiaomiService service : ordered) {
-            final long at = delay;
-            final Runnable init = () -> {
-                if (generation != linkGeneration) {
-                    XiaomiConnectionDiagnostics.event("init dropped stale generation");
-                    return;
+            try {
+                if (service == systemService
+                        && GBApplication.getPrefs().syncTime()) {
+                    systemService.setCurrentTime();
                 }
-                try {
-                    if (service == systemService
-                            && GBApplication.getPrefs().syncTime()) {
-                        systemService.setCurrentTime();
-                    }
-                    service.initialize();
-                } catch (final Exception e) {
-                    // One service must not stop the rest of initialization.
-                    XiaomiConnectionDiagnostics.event("init failed "
-                            + service.getClass().getSimpleName());
-                    LOG.error("Initialization failed for {}",
-                            service.getClass().getSimpleName(), e);
-                }
-            };
-            if (at <= 0) {
-                init.run();
-            } else {
-                diagnosticsHandler.postDelayed(init, at);
+                service.initialize();
+            } catch (final Exception e) {
+                // One service must not stop the rest of initialization.
+                XiaomiConnectionDiagnostics.event("init failed "
+                        + service.getClass().getSimpleName());
+                LOG.error("Initialization failed for {}",
+                        service.getClass().getSimpleName(), e);
             }
-            delay += condition.paceMs;
         }
-        if (condition.retries) {
-            scheduleCapabilityRerequests();
-        } else {
-            XiaomiConnectionDiagnostics.event("retries off by condition");
-        }
-        // Held pre-auth sends go out after initialization has been
-        // queued (and, for delayed conditions, after the init
-        // delay, so they cannot contaminate a probe or a delayed
-        // burst), never before it. Expired ones are dropped.
-        final long heldDelayMs = condition.initDelayMs + condition.paceMs * 12L;
-        if (heldDelayMs > 0) {
-            diagnosticsHandler.postDelayed(() -> {
-                if (generation == linkGeneration) {
-                    flushHeldPreAuthSends();
-                }
-            }, heldDelayMs);
-        } else {
-            flushHeldPreAuthSends();
-        }
+        scheduleCapabilityRerequests();
+        // Held pre-auth sends go out after initialization, never
+        // before it. Expired ones are dropped.
+        flushHeldPreAuthSends();
     }
 
     private void flushHeldPreAuthSends() {
@@ -784,9 +706,9 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
      * on the Java side are re-sent; nothing is configured on the watch.
      */
     private void scheduleCapabilityRerequests() {
-        // Do not clear the handler: paced/delayed initialization and
-        // single-probe runnables share it. Stale work is dropped by
-        // the link-generation check instead.
+        // Do not clear the handler: other diagnostics runnables
+        // share it. Stale work is dropped by the link-generation
+        // check instead.
         final int generation = linkGeneration;
         long delayMs = 35_000L;
         for (final XiaomiConnectionDiagnostics.Capability cap : XiaomiConnectionDiagnostics.CAPABILITIES) {
@@ -837,10 +759,15 @@ public class XiaomiSupport extends AbstractBluetoothDeviceSupport {
             return;
         }
         XiaomiConnectionDiagnostics.onRequest(command.getType(), command.getSubtype());
-        if (XiaomiConnectionDiagnostics.isTracked(command.getType(), command.getSubtype())) {
-            XiaomiConnectionDiagnostics.event("send "
-                    + command.getType() + ":" + command.getSubtype());
-        }
+        // Detailed timeline replaces the old tracked-only
+        // "send X:Y" event (one record per send, with length).
+        // Recorded at hand-off to the transport: held pre-auth
+        // commands are recorded when flushed through here, and a
+        // send-window drop after this point stays in the counters
+        // and events.
+        XiaomiConnectionDiagnostics.onCommandTimeline(true,
+                command.getType(), command.getSubtype(),
+                command.getSerializedSize());
         getConnectionSpecificSupport().sendCommand(taskName, command);
     }
 

@@ -5452,40 +5452,41 @@
     <string name="debug_xiaomi_clear_title">記録された接続を削除</string>
     <string name="debug_xiaomi_clear_summary">保存された記録を削除します。接続中の記録は記録が続くため残ります。</string>
     <string name="debug_xiaomi_share_subject">Xiaomi 接続診断（マスク済み）</string>
-    <string name="debug_xiaomi_condition_title">A/B実験の条件</string>
-    <string name="debug_xiaomi_condition_summary">一度に変えるのは1つだけです。次の接続にだけ適用され、その後自動でBASELINE（通常）に戻ります。診断記録にも残ります。</string>
-    <string-array name="debug_xiaomi_condition_entries">
-        <item>BASELINE（通常: 一括送信・送信枠・再試行あり）</item>
-        <item>NO_WINDOW（送信枠の間引きをOFF）</item>
-        <item>NO_RETRY（再試行をOFF）</item>
-        <item>BURST_DELAY_10S（初期化を10秒遅らせる）</item>
-        <item>PACED_250MS（初期化を250ms間隔にする）</item>
-        <item>PACED_1000MS（初期化を1000ms間隔にする）</item>
-        <item>SINGLE_1S（確認を+1秒、初期化を+10秒遅らせる）</item>
-        <item>SINGLE_3S（確認を+3秒、初期化を+10秒遅らせる）</item>
-        <item>SINGLE_5S（確認を+5秒、初期化を+10秒遅らせる）</item>
-    </string-array>
-    <string name="debug_xiaomi_replies_test_title">返信可否の実験（アプリ通知）</string>
-    <string name="debug_xiaomi_replies_test_summary">既定はOFFで、1回の接続だけ有効です。接続中ならその接続、切断中にONにしたら次の接続に適用され、その後自動でOFFに戻ります。電話番号のないアプリ通知を「返信可」で送ります。通話の着信中・発信中・応答中は送りません。時計から返信が戻っても長さだけを記録し、SMSは送らず何も実行しません。宛先がどんな形でも同じです。</string>
-    <string name="debug_xiaomi_replies_test2_title">返信の実験・第2段（アプリ通知を着信扱いで送る）</string>
-    <string name="debug_xiaomi_replies_test2_summary">既定はOFFで、1回の接続だけ有効です。接続中ならその接続、切断中にONにしたら次の接続に適用され、その後自動でOFFに戻ります。第1段（返信可だけ）では時計に返信の選択肢が出なかったため、第2段では電話番号のない最初のアプリ通知1件だけを、着信のように扱って送ります。通話の着信中・発信中・応答中は送りません。時計では着信のように見えることがあります。返信の選択肢が出るか見て、終わったら時計側で閉じてください。時計から返信が戻っても長さだけを記録します。この試験通知が時計に残っている間はSMSを一切送らず、本物の通話が無いときに拒否・無視を押しても何も起きません。</string>
-    <string name="debug_xiaomi_replies_test3_title">返信の実験・第2段（アプリ通知を着信扱いで送る）</string>
-    <string name="debug_xiaomi_replies_test3_summary">既定はOFFで、1回の接続だけ有効です。接続中ならその接続、切断中にONにしたら次の接続に適用され、その後自動でOFFに戻ります。題名・本文・送信者・アプリ名・パッケージ名のどれにも電話番号のない最初のアプリ通知1件だけを、着信のように扱って送ります。通話の着信中・発信中・応答中は送りません。時計では着信のように見えることがあります。返信の選択肢が出るか見て、終わったら時計側で閉じてください。時計から返信が戻っても長さだけを記録します。この試験通知が時計に残っている間は、SMSを一切送らず、時計で拒否・無視を押しても何も起きません。本物の通話の最中でも同じです。試験通知への操作と本物の通話への操作を見分けられないためです。返信・拒否・無視では、この遮断は終わりません。遮断が終わるのは、試験通知を時計側で閉じたとき、スマホ側で削除したとき、この実験をOFFにしたとき、記録を削除したとき、接続が切れたときです。同じ接続でOFFにしてからONに戻しても、試験通知は2件目を送りません。</string>
-    <string name="debug_xiaomi_manual_bp_title">血圧の手入力</string>
-    <string name="debug_xiaomi_manual_bp_summary">時計側の形式が確認できるまでの代替です。書き方: 120/80。このスマホの中だけに保存され、この画面だけに表示され、共有されず、記録の削除で一緒に消えます。</string>
-    <string name="debug_xiaomi_manual_cycle_title">周期開始日の手入力</string>
-    <string name="debug_xiaomi_manual_cycle_summary">時計側の経路が確認できるまでの代替です。書き方: yyyy-MM-dd（例: 2026-12-29）。このスマホの中だけに保存され、この画面だけに表示され、共有されず、記録の削除で一緒に消えます。</string>
-    <string name="debug_xiaomi_manual_travel_title">移動時間の手入力（分）</string>
-    <string name="debug_xiaomi_manual_travel_summary">活動ファイルの形式が確認できるまでの代替です。分単位の整数で入力してください。このスマホの中だけに保存され、この画面だけに表示され、共有されず、記録の削除で一緒に消えます。</string>
-    <string name="debug_xiaomi_manual_workout_title">ワークアウトのメモ</string>
-    <string name="debug_xiaomi_manual_workout_summary">時計のワークアウト種別は記録に読み取り専用で表示されます。時計側を編集する命令はまだ確認できていません。このメモはこのスマホの中だけに保存され、共有されません。</string>
-    <string name="debug_xiaomi_unsent3_marker_title">時計の操作を記録（おやすみ同期／持ち上げて点灯／アプリ配置）</string>
+    <string name="debug_xiaomi_dnd_alt_title">おやすみモードの代替（スマホ側）</string>
+    <string name="debug_xiaomi_dnd_alt_summary">おやすみ同期は時計へ送る命令がまだ確認できていないため、時計へは何も送りません。これは通知設定の「サイレントモード」と同じスイッチです。ONの間、スマホのおやすみモードで抑えられた通知・着信・SMSは時計へ転送されません。時計自体のおやすみモードや睡眠の設定は変わりません。夜間は、接続後にデバイス設定へ表示される「スリープモードのスケジュール」が時計へ送られます。</string>
+    <string name="debug_xiaomi_dnd_alt_state">  おやすみ代替: %1$s</string>
+    <string name="debug_xiaomi_dnd_alt_off">OFF（転送は通常どおり）</string>
+    <string name="debug_xiaomi_dnd_alt_armed">ON、スマホのおやすみモードは現在OFF</string>
+    <string name="debug_xiaomi_dnd_alt_active">ON、スマホのおやすみモード中: 抑えられた通知は転送されません</string>
+    <string name="debug_xiaomi_dnd_alt_unknown">ONですが、スマホのおやすみモードの状態を取得できません</string>
+    <string name="debug_xiaomi_raise_window_title">持ち上げて点灯の時間帯（記録）</string>
+    <string name="debug_xiaomi_raise_window_summary">時計へ送る命令が確認できるまでの代替です。希望の時間帯を HH:mm-HH:mm（例: 07:00-23:00）で記録し、同じ時間帯を時計側で手で設定してください。時間帯はここから送れません。感度の希望値は下の欄に記録してください。通知で点灯させたい場合は、接続後にデバイス設定へ表示される「通知時に画面を点灯する」が時計へ送られます。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_app_layout_title">アプリ配置の希望（記録）</string>
+    <string name="debug_xiaomi_app_layout_summary">時計へ送る命令が確認できるまでの代替です。リストかグリッドかをここに記録し、時計側で手で切り替えてください。希望そのものはここから送れません。SimpleWidgetsをONにしたいかOFFにしたいかは下の欄に記録してください。接続後にデバイス設定へ表示される「表示項目」を並び替えたり隠したりする操作は今も使えて、時計へ送られます。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_app_layout_list">リスト</string>
+    <string name="debug_xiaomi_app_layout_grid">グリッド</string>
+    <string name="debug_xiaomi_raise_sensitivity_title">持ち上げて点灯の感度の希望値（記録）</string>
+    <string name="debug_xiaomi_raise_sensitivity_summary">時計へ送る命令が確認できるまでの代替です。感度の希望値をここに記録し（例: 時計に表示される段階、32文字まで）、同じ値を時計側で手で設定してください。感度はここから送れず、スマホ側の設定で変えることもできません。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_simple_widgets_title">SimpleWidgetsの希望（記録）</string>
+    <string name="debug_xiaomi_simple_widgets_summary">時計へ送る命令が確認できるまでの代替です。SimpleWidgetsをONにしたいかOFFにしたいかをここに記録し、時計側で手で設定してください。希望そのものはここから送れません。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_simple_widgets_on">ON</string>
+    <string name="debug_xiaomi_simple_widgets_off">OFF</string>
+    <string name="debug_xiaomi_manual_bp_title">血圧（手入力記録）</string>
+    <string name="debug_xiaomi_manual_bp_summary">時計では血圧を測れません。別に測った値を 120/80 の形で入れてください。このスマホの中だけに保存され、共有も送信もされず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_manual_cycle_title">周期の開始日（手入力記録）</string>
+    <string name="debug_xiaomi_manual_cycle_summary">時計への経路が確認できていないため、何も送りません。開始日を yyyy-MM-dd で入れてください。経過日数だけを表示し、次回は予測しません。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_manual_travel_title">移動時間（手入力記録）</string>
+    <string name="debug_xiaomi_manual_travel_summary">移動時間の実績は時計側の経路が未確認のため、何も送りません。分を整数（0〜1440）で入れてください。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_line_reply_title">LINE返信テンプレート（スマホ側）</string>
+    <string name="debug_xiaomi_line_reply_summary">通常通知でも着信扱いでも時計に返信画面は出なかったため、時計からは返信を送りません。時計の「スマホで開く」からLINEを開き、この文を貼ってください。このスマホの中だけに保存され、共有されず、記録の削除で一緒に消えます。</string>
+    <string name="debug_xiaomi_line_reply_copy_title">LINE返信テンプレートをコピー</string>
+    <string name="debug_xiaomi_line_reply_copy_summary">上の文をコピーします。時計からLINEを開いたあと貼り付けられます。</string>
+    <string name="debug_xiaomi_record_unset">未記録</string>
+    <string name="debug_xiaomi_unsent3_marker_title">時計の操作を記録（設定・ワークアウト・アラーム編集）</string>
     <string name="debug_xiaomi_unsent3_marker_summary">時計側でこのどれかの設定を変える直前に1回押してください。時刻が診断記録に残り、その後に届いたものと対応付けできます。時計へは何も送りません。</string>
-    <string name="debug_xiaomi_condition_current">現在: %1$s</string>
-    <string name="debug_xiaomi_report_guide">【読み方（この画面だけの案内。共有される本文は下の英語のままです）】\n・上のほうの判定行（Last N connection(s)）: 直近の接続で、電池残量が30秒以内に取れた回数です。3回とも取れれば「3/3 PASS（合格）」と出ます。\n・#番号の行: 接続1回ごとの記録です。authenticatedは認証完了までの時間、batteryは電池残量が取れるまでの時間です。\n・notes: 記録メモです。codes=[...]は時計が返した世界時計の都市コードの一覧で、そのまま共有してください。\n・Counters（カウンタ）: 最新の接続の件数です。received=受信、processed=処理済み、unknown=不明な命令、parseFailures=解析失敗、decryptFailures=復号失敗、notificationsSent=送った通知の数です。\n・Findings（所見）: 最新の接続についての判定です。\n・Settings UI and notification checks: 設定画面の表示と通知の確認結果です。\n・Next checks（次の確認）: 時計側で1つずつ操作してほしい項目です。世界時計は、時計で都市をまとめて追加して（最大20件）再接続し、この診断を1回共有してください。\n・Capability responses（機能ごとの応答）: responded=応答あり、not sent=送っていない、requested, no response yet=要求したが応答なし、requested, dropped by send window=要求したが送信枠で落とした、not requested=この接続では要求していません。\n・Manual records（手入力の記録）以下はこの画面だけの表示で、共有されません。</string>
-    <string name="debug_xiaomi_phone_alarm_companion_title">スマホのアラーム／コンパニオン連携（この画面だけ）</string>
-    <string name="debug_xiaomi_next_phone_alarm">"  次のスマホのアラーム: %1$s"</string>
-    <string name="debug_xiaomi_companion_associations">"  コンパニオン連携の数: %1$s（警告が出たらデバイス一覧からペアリングしてください）"</string>
+    <string name="debug_xiaomi_unsent3_probe_title">おやすみ同期／持ち上げて点灯／アプリ配置を調べる（読み取りのみ）</string>
+    <string name="debug_xiaomi_unsent3_probe_summary">接続中に1回押してください。時計へ読み取り専用の問い合わせを4件送り、応答の形を診断に記録します。設定は変更しません。数秒待ってから診断を共有してください。</string>
+    <string name="debug_xiaomi_report_guide">【読み方（この画面だけの案内。共有される本文は下の英語のままです）】\n・上のほうの判定行（Last N connection(s)）: 直近の接続で、電池残量が30秒以内に取れた回数です。3回とも取れれば「3/3 PASS（合格）」と出ます。\n・#番号の行: 接続1回ごとの記録です。authenticatedは認証完了までの時間、batteryは電池残量が取れるまでの時間です。notesは記録メモで、codes=[...]は時計が返した世界時計の都市コードの一覧です。そのまま共有してください。legacy A/B conditionの行は、古い記録がどの条件で取られたかを示します。BASELINEでない記録は判定から外れます。\n・Counters（カウンタ、最新の接続）: received=受信、processed=処理済み、unknown=不明な命令、parseFailures=解析失敗、decryptFailures=復号失敗、notificationsSent=送った通知の数など、最新の接続の件数です。\n・Command timeline（命令の時系列、最新の接続）: 新しい命令を順に並べたものです。rx=受信（不明な命令や未処理のものも含みます）、tx=送信側へ渡したもので、接続開始からの時間と中身の長さだけが出ます。上限を超えた古い分は、省略した件数として出ます。\n・Findings（所見、最新の接続）: 最新の接続についての判定です。\n・Settings UI and notification checks（最新の接続）: 設定画面の表示と通知の確認結果です。\n・Remaining evidence（残りの証拠、最新の接続）: まだ集めている証拠を1回の共有で済むようまとめたものです。burstの結果、device state、送っていない項目、layout summary、standing data、workout types、血圧サンプルの有無など、件数と有無だけが出ます。\n・Next checks（次の確認）: 時計側で1つずつ操作してほしい項目です。\n・Capability responses（機能ごとの応答、最新の接続）: responded=応答あり、not sent=送っていない、requested, no response yet=要求したが応答なし、requested, dropped by send window=要求したが送信枠で落とした、not requested=この接続では要求していません。</string>
     <string name="device_mac_address">MACアドレス</string>
     <string name="database">データベース</string>
     <string name="file_export">エクスポート</string>

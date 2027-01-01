@@ -24,8 +24,8 @@ import java.util.Map;
  * Pure decision logic for Xiaomi robustness and diagnostics. Kept free of
  * Android types so every rule can be unit-tested locally: authentication
  * gating, fail-closed send window, receive-sequence de-duplication,
- * resend de-duplication, A/B experiment conditions and the verdicts that
- * turn recorded counters into confirmed / refuted / undecided findings.
+ * resend de-duplication, and the verdicts that turn recorded
+ * counters into confirmed / refuted / undecided findings.
  * No rule here sends anything; callers act on the returned decision.
  */
 public final class XiaomiRobustnessPolicy {
@@ -50,73 +50,12 @@ public final class XiaomiRobustnessPolicy {
     }
 
     /**
-     * One-variable A/B conditions selectable on the diagnostics screen.
-     * BASELINE is the current behaviour (burst, window pacing, retries).
-     * Every other condition differs from BASELINE in exactly the named
-     * variable, so a difference in outcome can be attributed. Conditions
-     * are never enabled automatically; the default is BASELINE.
-     */
-    public enum Condition {
-        BASELINE(true, true, 0L, 0L, -1L),
-        /** Window pacing off; retries stay on. */
-        NO_WINDOW(false, true, 0L, 0L, -1L),
-        /** Battery retry and staggered re-requests off; window stays on. */
-        NO_RETRY(true, false, 0L, 0L, -1L),
-        /** Whole initialization burst delayed by 10 s. */
-        BURST_DELAY_10S(true, true, 10_000L, 0L, -1L),
-        /** Services initialized one at a time, 250 ms apart. */
-        PACED_250MS(true, true, 0L, 250L, -1L),
-        /** Services initialized one at a time, 1000 ms apart. */
-        PACED_1000MS(true, true, 0L, 1_000L, -1L),
-        /** Single device-info probe at +1 s, full init at +10 s.
-         * Retries stay on, exactly as in BASELINE: the only changed
-         * variable is probe-plus-delayed-init, so an outcome
-         * difference is attributable to that alone. */
-        SINGLE_1S(true, true, 10_000L, 0L, 1_000L),
-        SINGLE_3S(true, true, 10_000L, 0L, 3_000L),
-        SINGLE_5S(true, true, 10_000L, 0L, 5_000L);
-
-        public final boolean windowPacing;
-        public final boolean retries;
-        public final long initDelayMs;
-        public final long paceMs;
-        /** Delay of the single probe, or -1 for none. */
-        public final long singleProbeMs;
-
-        Condition(final boolean windowPacing, final boolean retries,
-                  final long initDelayMs, final long paceMs, final long singleProbeMs) {
-            this.windowPacing = windowPacing;
-            this.retries = retries;
-            this.initDelayMs = initDelayMs;
-            this.paceMs = paceMs;
-            this.singleProbeMs = singleProbeMs;
-        }
-
-        public static Condition fromName(final String name) {
-            if (name != null) {
-                for (final Condition c : values()) {
-                    if (c.name().equals(name)) {
-                        return c;
-                    }
-                }
-            }
-            return BASELINE;
-        }
-    }
-
-    /**
      * Effective unacked limit for capability/data traffic. Fail-closed:
      * an unannounced or non-positive window never means unlimited; it
      * means one frame at a time until the watch announces a window.
-     * Returns -1 only when window pacing is disabled by the selected
-     * A/B condition (an explicit experiment choice, recorded as such).
      */
     public static int effectiveWindowLimit(final int announcedTxWin,
-                                           final boolean windowPacing,
                                            final int maxTracked) {
-        if (!windowPacing) {
-            return -1;
-        }
         if (announcedTxWin <= 0) {
             return 1;
         }
@@ -125,20 +64,11 @@ public final class XiaomiRobustnessPolicy {
 
     /**
      * Whether a capability response at {@code msSinceAuth} belongs to
-     * the first initialization burst under this condition. The burst
-     * starts at the condition's init delay (10 s for BURST_DELAY_10S
-     * and SINGLE_*, 0 otherwise) and, for paced conditions, spreads
-     * over the per-service pace, so the window is delay + pace span +
-     * 2 s. A fixed 2 s window after authentication would count a
-     * successful delayed/paced burst as zero first-burst responses
-     * and the findings would call that success "unanswered".
-     * A SINGLE_* probe answer before the delayed init is not a
-     * first-burst response.
+     * the first initialization burst: the burst starts at
+     * authentication and the window is 2 s.
      */
-    public static boolean isFirstBurst(final Condition condition, final long msSinceAuth) {
-        final long start = condition.initDelayMs;
-        final long end = start + condition.paceMs * 16L + 2_000L;
-        return msSinceAuth >= start && msSinceAuth < end;
+    public static boolean isFirstBurst(final long msSinceAuth) {
+        return msSinceAuth >= 0 && msSinceAuth < 2_000L;
     }
 
     /** Held pre-auth sends older than this are dropped, not flushed:
@@ -151,28 +81,6 @@ public final class XiaomiRobustnessPolicy {
     }
 
     /**
-     * Strict absent-status check on the recorded auth string: both
-     * status fields must be recorded absent. A substring search
-     * would also match "unknown1=absent" alone, which proves
-     * nothing about the status fields.
-     */
-    public static boolean authStatusAbsent(final String auth) {
-        if (auth == null) {
-            return false;
-        }
-        boolean statusAbsent = false;
-        boolean authStatusAbsent = false;
-        for (final String token : auth.split(" ")) {
-            if (token.equals("status=absent")) {
-                statusAbsent = true;
-            } else if (token.equals("authStatus=absent")) {
-                authStatusAbsent = true;
-            }
-        }
-        return statusAbsent && authStatusAbsent;
-    }
-
-    /**
      * Which unacked frames one resend writes: the oldest frame
      * always (go-back-N expects it first), plus a rotating slice of
      * the remaining frames so later frames are not starved forever
@@ -181,10 +89,10 @@ public final class XiaomiRobustnessPolicy {
      */
     public static int[] resendIndices(final int frameCount, final int limit,
                                       final int attempt) {
-        if (frameCount <= 0 || limit == 0) {
+        if (frameCount <= 0 || limit <= 0) {
             return new int[0];
         }
-        final int count = limit < 0 ? frameCount : Math.min(frameCount, limit);
+        final int count = Math.min(frameCount, limit);
         final int[] indices = new int[count];
         indices[0] = 0;
         if (frameCount == 1 || count == 1) {
@@ -322,10 +230,8 @@ public final class XiaomiRobustnessPolicy {
     /**
      * Conservative phone-number shape check: an optional leading
      * +, then at least 7 digits allowing spaces, dashes and
-     * parentheses, and nothing else. Used to keep the
-     * repliesAllowed experiment away from anything that could be
-     * a phone number, and to refuse SMS sending for a watch reply
-     * whose destination is not phone-shaped.
+     * parentheses, and nothing else. Used to refuse SMS sending
+     * for a watch reply whose destination is not phone-shaped.
      */
     public static boolean looksLikePhoneNumber(final String value) {
         if (value == null) {
@@ -344,74 +250,12 @@ public final class XiaomiRobustnessPolicy {
         return digits >= 7 && digits <= 15;
     }
 
-    /**
-     * Whether text contains a phone-number-shaped run of digits.
-     * Full-width digits and plus, dot separators and line breaks
-     * inside the run are normalised first, so a number written
-     * as 090.1234.5678, with full-width digits, or split across
-     * lines is still caught (judicial audit 2026-12-29, point 3).
-     * The check stays conservative: a long digit run separated
-     * by dots (for example a date) also counts, which only
-     * keeps that one notification out of the experiment.
-     */
-    public static boolean containsPhoneNumber(final String text) {
-        if (text == null) {
-            return false;
-        }
-        final StringBuilder normalized = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            final char c = text.charAt(i);
-            if (c >= '０' && c <= '９') {
-                normalized.append((char) ('0' + (c - '０')));
-            } else if (c == '＋') {
-                normalized.append('+');
-            } else if (c == '－' || c == 'ー' || c == '‐' || c == '‑'
-                    || c == '–' || c == '—' || c == '−') {
-                normalized.append('-');
-            } else if (c == '．' || c == '・') {
-                normalized.append('.');
-            } else if (c == '（') {
-                normalized.append('(');
-            } else if (c == '）') {
-                normalized.append(')');
-            } else if (c == '　') {
-                normalized.append(' ');
-            } else {
-                normalized.append(c);
-            }
-        }
-        final java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("\\+?\\d[\\d .\\-()\\t\\r\\n]{5,}\\d")
-                .matcher(normalized);
-        while (m.find()) {
-            // looksLikePhoneNumber does not allow dots or line
-            // breaks; judge the digit count of the run instead.
-            int digits = 0;
-            final String run = m.group();
-            for (int i = 0; i < run.length(); i++) {
-                if (run.charAt(i) >= '0' && run.charAt(i) <= '9') {
-                    digits++;
-                }
-            }
-            if (digits >= 7 && digits <= 15) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Call phase as far as reply safety is concerned. */
     public enum CallPhase {
         NONE,
         INCOMING_RINGING,
         OUTGOING,
-        ANSWERED;
-
-        /** Any call phase blocks the repliesAllowed experiment:
-         * incoming, outgoing and answered calls alike. */
-        public boolean blocksRepliesExperiment() {
-            return this != NONE;
-        }
+        ANSWERED
     }
 
     private static String digitsOnly(final String value) {
@@ -459,191 +303,16 @@ public final class XiaomiRobustnessPolicy {
      * the call: an incoming call is ringing right now, the
      * destination returned by the watch is phone-shaped, and it
      * matches the ringing call's number. Every other reply --
-     * including a phone-shaped destination returned for an app
-     * notification under the repliesAllowed experiment, a reply
-     * during an outgoing or answered call, and a reply whose
-     * destination cannot be matched to the ringing call -- is
-     * recorded by length only and never acted on.
+     * including a reply during an outgoing or answered call, and
+     * a reply whose destination cannot be matched to the ringing
+     * call -- is recorded by length only and never acted on.
      */
     public static boolean canSendCannedSmsReply(
             final CallPhase phase, final String destination,
             final String incomingCallNumber) {
-        return canSendCannedSmsReply(phase, destination,
-                incomingCallNumber, false);
-    }
-
-    /**
-     * As above, plus the isCall experiment guard: while the one
-     * app notification sent as a call (isCall + repliesAllowed,
-     * stage 2 of the experiment) is still outstanding on the
-     * watch, no canned SMS reply is sent at all, even if a real
-     * incoming call starts ringing in the meantime and the
-     * returned destination happens to match it. The guard clears
-     * only when that notification is dismissed on the watch or
-     * deleted on the phone, the experiment is switched off or
-     * the records are cleared on the debug screen, or the
-     * connection ends (see IsCallTestGuard). A returned reply
-     * and a reject/ignore do not clear it, because the test
-     * notification may still be on the watch; until it clears,
-     * a real canned SMS reply and a watch reject/ignore are
-     * recorded only, which the debug screen summary discloses.
-     */
-    public static boolean canSendCannedSmsReply(
-            final CallPhase phase, final String destination,
-            final String incomingCallNumber,
-            final boolean isCallTestOutstanding) {
-        return !isCallTestOutstanding
-                && phase == CallPhase.INCOMING_RINGING
+        return phase == CallPhase.INCOMING_RINGING
                 && looksLikePhoneNumber(destination)
                 && phoneNumbersMatch(destination, incomingCallNumber);
-    }
-
-    /**
-     * repliesAllowed experiment gate for app notifications. All
-     * conditions must hold: the experiment is explicitly enabled
-     * for this one connection on the debug screen (never
-     * automatic), no call is in progress (incoming, outgoing or
-     * answered; the caller maps the call phase through
-     * {@link CallPhase#blocksRepliesExperiment()}), and the
-     * notification text contains no phone number. A watch reply
-     * to such a notification is recorded by length only and
-     * never acted on (see canSendCannedSmsReply), so enabling
-     * this only measures whether the watch offers and returns
-     * a reply.
-     */
-    public static boolean repliesAllowedForAppNotification(
-            final boolean experimentEnabled, final boolean callInProgress,
-            final String title, final String body, final String sender) {
-        return repliesAllowedForAppNotification(experimentEnabled,
-                callInProgress, title, body, sender, null, null);
-    }
-
-    /**
-     * As above, with the app name and package name also checked
-     * for a phone number (judicial audit 2026-12-29, point 3):
-     * every text field sent with the notification is judged,
-     * not only title, body and sender.
-     */
-    public static boolean repliesAllowedForAppNotification(
-            final boolean experimentEnabled, final boolean callInProgress,
-            final String title, final String body, final String sender,
-            final String appName, final String packageName) {
-        return experimentEnabled && !callInProgress
-                && !containsPhoneNumber(title)
-                && !containsPhoneNumber(body)
-                && !containsPhoneNumber(sender)
-                && !containsPhoneNumber(appName)
-                && !containsPhoneNumber(packageName);
-    }
-
-    /**
-     * State of the stage-2 isCall reply experiment for one
-     * connection, as a pure state machine so every transition
-     * is unit-tested (judicial audit 2026-12-29, point 2).
-     *
-     * Two separate facts are kept: whether the one test
-     * notification of this connection has been sent (never
-     * reset until disconnect, so no second notification is
-     * sent as a call in the same connection, even after the
-     * guard clears or the switch is turned off and on again),
-     * and the id of the test notification still outstanding
-     * on the watch (the guard that blocks canned SMS replies
-     * and watch reject/ignore).
-     *
-     * The guard clears only on: dismiss of that id on the
-     * watch, delete of that id on the phone, the experiment
-     * being switched off or the records cleared on the debug
-     * screen, or disconnect. A returned reply and a
-     * reject/ignore do not clear it, because the test
-     * notification may still be on the watch and a further
-     * operation on it must not be mistaken for an operation
-     * on a real call. While the guard is up, a watch
-     * reject/ignore is recorded only in every call phase,
-     * including a real incoming call: the reject command
-     * carries no notification id, so it cannot be told apart
-     * from a tap on the test notification, and passing it
-     * through could reject a real call the user meant to
-     * keep. The debug screen summary discloses this.
-     */
-    public static final class IsCallTestGuard {
-        private Integer outstandingId;
-        private boolean sentThisConnection;
-
-        /** Mark the one test notification as sent; false when
-         * this connection already sent one. */
-        public synchronized boolean tryMarkSent(final int notificationId) {
-            if (sentThisConnection) {
-                return false;
-            }
-            sentThisConnection = true;
-            outstandingId = notificationId;
-            return true;
-        }
-
-        public synchronized boolean isOutstanding() {
-            return outstandingId != null;
-        }
-
-        public synchronized boolean sentThisConnection() {
-            return sentThisConnection;
-        }
-
-        /** Watch dismiss: clears only for the test id itself. */
-        public synchronized boolean onDismissed(final int notificationId) {
-            return this.clearIfMatches(notificationId);
-        }
-
-        /** Phone-side delete: clears only for the test id itself. */
-        public synchronized boolean onDeleted(final int notificationId) {
-            return this.clearIfMatches(notificationId);
-        }
-
-        private boolean clearIfMatches(final int notificationId) {
-            if (outstandingId != null && outstandingId == notificationId) {
-                outstandingId = null;
-                return true;
-            }
-            return false;
-        }
-
-        /**
-         * The experiment was switched off, or the records were
-         * cleared, on the debug screen: the user stopped the
-         * experiment, so the SMS/reject guard ends with it.
-         * The sent mark stays, so switching it back on in the
-         * same connection does not send a second test
-         * notification. Returns true when a guard was up.
-         */
-        public synchronized boolean onExperimentStopped() {
-            final boolean wasOutstanding = outstandingId != null;
-            outstandingId = null;
-            return wasOutstanding;
-        }
-
-        /**
-         * A reply came back from the watch. Recorded by the
-         * caller; the guard stays up while the test
-         * notification may still be on the watch.
-         */
-        public synchronized boolean onReplyReturned() {
-            return outstandingId != null;
-        }
-
-        /**
-         * A watch reject/ignore arrived. Returns true when it
-         * must be recorded only (guard up, any call phase);
-         * false when it passes through as before (no test
-         * notification outstanding). The guard stays up.
-         */
-        public synchronized boolean onRejectOrIgnore() {
-            return outstandingId != null;
-        }
-
-        /** Disconnect ends the connection: both facts reset. */
-        public synchronized void onDisconnect() {
-            outstandingId = null;
-            sentThisConnection = false;
-        }
     }
 
     /** Standing hours from the 24-bit hourly bitmap (bit per hour). */
@@ -673,104 +342,177 @@ public final class XiaomiRobustnessPolicy {
                 .toLocalDate().toString();
     }
 
-    /** Manual blood-pressure entry shape: "120/80" (systolic/diastolic). */
-    public static boolean validManualBloodPressure(final String value) {
+    /**
+     * Phone-side alternatives for the three not-sent items (DND
+     * sync, raise to wake, simple widgets / app layout). Their
+     * watch commands rest on proto comments only, so nothing is
+     * sent for them; these helpers only validate and classify
+     * what the phone itself can do, so the debug screen can show
+     * an honest state instead of a guess.
+     *
+     * DND alternative state from the existing global
+     * "notification_filter" preference (the one the notification,
+     * call and SMS receivers already read: when it is on, a
+     * notification the phone's Do Not Disturb suppresses is not
+     * forwarded to any device) and the phone's current
+     * interruption filter (NotificationManager values: 0 unknown,
+     * 1 all, 2 priority, 3 none, 4 alarms). Returns 0 when the
+     * filter preference is off (forwarding unchanged, whatever
+     * the filter value), 1 when it is on and the phone is not
+     * currently suppressing (armed), 2 when it is on and the
+     * phone is suppressing (the suppressed notifications, calls
+     * and SMS are being held back from the watch), and 3 when it
+     * is on but the interruption filter is unknown or unreadable
+     * (0, negative, or above 4): the state must then be shown as
+     * unknown, never guessed as armed. This does not change any
+     * setting on the watch itself.
+     */
+    public static int dndAlternativeState(final boolean filterOn,
+                                          final int interruptionFilter) {
+        if (!filterOn) {
+            return 0;
+        }
+        if (interruptionFilter == 1) {
+            return 1;
+        }
+        if (interruptionFilter >= 2 && interruptionFilter <= 4) {
+            return 2;
+        }
+        return 3;
+    }
+
+    /**
+     * Desired raise-to-wake window shape: "HH:mm-HH:mm" in
+     * 24-hour time. An overnight window (end before start) is
+     * accepted; start equal to end is not a window. The value is
+     * a phone-side record of what to set on the watch by hand;
+     * no evidenced command sends it.
+     */
+    public static boolean validRaiseToWakeWindow(final String value) {
         if (value == null) {
             return false;
         }
         final java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^(\\d{2,3})/(\\d{2,3})$").matcher(value.trim());
+                .compile("^(\\d{2}):(\\d{2})-(\\d{2}):(\\d{2})$")
+                .matcher(value.trim());
         if (!m.matches()) {
             return false;
         }
-        final int systolic = Integer.parseInt(m.group(1));
-        final int diastolic = Integer.parseInt(m.group(2));
-        return systolic >= 60 && systolic <= 260
-                && diastolic >= 30 && diastolic <= 160 && systolic > diastolic;
-    }
-
-    /** Manual cycle-start entry shape: ISO date yyyy-MM-dd. */
-    public static boolean validManualDate(final String value) {
-        if (value == null || !value.trim().matches("^\\d{4}-\\d{2}-\\d{2}$")) {
+        final int startH = Integer.parseInt(m.group(1));
+        final int startM = Integer.parseInt(m.group(2));
+        final int endH = Integer.parseInt(m.group(3));
+        final int endM = Integer.parseInt(m.group(4));
+        if (startH > 23 || endH > 23 || startM > 59 || endM > 59) {
             return false;
         }
-        try {
-            java.time.LocalDate.parse(value.trim());
-            return true;
-        } catch (final Exception e) {
-            return false;
-        }
-    }
-
-    /** Manual travel-time entry shape: whole minutes, 0..1440. */
-    public static boolean validManualTravelMinutes(final String value) {
-        if (value == null || !value.trim().matches("^\\d{1,4}$")) {
-            return false;
-        }
-        final int minutes = Integer.parseInt(value.trim());
-        return minutes >= 0 && minutes <= 1440;
+        return startH * 60 + startM != endH * 60 + endM;
     }
 
     /**
-     * Days from a manual cycle-start date to today, for the
-     * screen-only display. Arithmetic only: no cycle length is
-     * assumed and no next date is predicted, because neither is
-     * evidenced. Returns -1 for an invalid or future date, so a
-     * future start date is rejected at entry instead of showing
-     * a negative count, and for a start more than
-     * MAX_CYCLE_ELAPSED_DAYS ago: a start that old is a stale
-     * record or a mistyped year, not the current cycle, and
-     * showing a four-figure day count would hide that
-     * (judicial audit 2026-12-29, point 6).
+     * Desired app-layout choice: "list" or "grid" only. A
+     * phone-side record; the evidenced display-items command
+     * (reorder / hide) is the working alternative, and no
+     * evidenced command sends the list/grid choice itself.
      */
+    public static boolean validAppLayoutChoice(final String value) {
+        return value != null
+                && ("list".equals(value.trim()) || "grid".equals(value.trim()));
+    }
+
+    /**
+     * Desired raise-to-wake sensitivity, recorded as free text
+     * (for example the level shown on the watch) because no
+     * evidenced scale or command exists for it: a short record
+     * of what to set on the watch by hand, never sent. Bounded
+     * to 32 characters with no control characters; an empty
+     * value means "not recorded" and is handled by the screen.
+     */
+    public static boolean validRaiseToWakeSensitivity(final String value) {
+        if (value == null) {
+            return false;
+        }
+        final String trimmed = value.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 32) {
+            return false;
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isISOControl(trimmed.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Desired simple-widgets choice: "on" or "off" only. A
+     * phone-side record of what to set on the watch by hand; no
+     * evidenced command sends it. An empty value means "not
+     * recorded" and is handled by the screen.
+     */
+    public static boolean validSimpleWidgetsChoice(final String value) {
+        return value != null
+                && ("on".equals(value.trim()) || "off".equals(value.trim()));
+    }
+
+    /** Manual blood-pressure shape "120/80"; phone-only record, never sent. */
+    public static boolean validManualBloodPressure(final String value) {
+        if (value == null) return false;
+        final java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^(\\d{2,3})/(\\d{2,3})$").matcher(value.trim());
+        if (!m.matches()) return false;
+        final int sys = Integer.parseInt(m.group(1));
+        final int dia = Integer.parseInt(m.group(2));
+        return sys >= 60 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia;
+    }
+
+    /** Manual cycle-start shape yyyy-MM-dd; no prediction is made. */
+    public static boolean validManualDate(final String value) {
+        if (value == null || !value.trim().matches("^\\d{4}-\\d{2}-\\d{2}$")) return false;
+        try { java.time.LocalDate.parse(value.trim()); return true; }
+        catch (final Exception e) { return false; }
+    }
+
     public static final long MAX_CYCLE_ELAPSED_DAYS = 366;
 
+    /** Elapsed days only; -1 for invalid, future or stale (>366d) dates. */
     public static long cycleElapsedDays(final String start, final String today) {
-        if (!validManualDate(start) || !validManualDate(today)) {
-            return -1;
-        }
+        if (!validManualDate(start) || !validManualDate(today)) return -1;
         final long days = java.time.temporal.ChronoUnit.DAYS.between(
                 java.time.LocalDate.parse(start.trim()),
                 java.time.LocalDate.parse(today.trim()));
         return days < 0 || days > MAX_CYCLE_ELAPSED_DAYS ? -1 : days;
     }
 
-    /** Manual travel minutes as "45 min (0:45)"; "" when invalid. */
+    /** Manual moving-time shape: whole minutes 0..1440; never sent. */
+    public static boolean validManualTravelMinutes(final String value) {
+        if (value == null || !value.trim().matches("^\\d{1,4}$")) return false;
+        final int minutes = Integer.parseInt(value.trim());
+        return minutes >= 0 && minutes <= 1440;
+    }
+
     public static String travelMinutesDisplay(final String value) {
-        if (!validManualTravelMinutes(value)) {
-            return "";
-        }
+        if (!validManualTravelMinutes(value)) return "";
         final int minutes = Integer.parseInt(value.trim());
         return minutes + " min (" + (minutes / 60) + ":"
                 + String.format(java.util.Locale.ROOT, "%02d", minutes % 60) + ")";
     }
 
     /**
-     * Manual workout memo shape: 1..80 characters and no
-     * control or display-disrupting characters, so the
-     * screen-only display stays one line and reads as typed.
-     * Empty is not a memo (clearing the field is handled by
-     * the caller before validation). Rejected: ISO controls,
-     * Unicode format characters (bidirectional controls,
-     * zero-width and directional marks, byte-order mark) and
-     * line/paragraph separators (judicial audit 2026-12-29,
-     * point 6). The memo is free text; it is never sent to
-     * the watch (no evidenced workout-edit command).
+     * LINE reply template kept on the phone only. The watch has no
+     * evidenced notification-reply path (normal and call-shaped
+     * tests showed no reply UI); the working route is "open on
+     * phone" then paste this template in LINE. Never sent to the
+     * watch. Bounded, no control/format characters.
      */
-    public static boolean validManualWorkoutMemo(final String value) {
+    public static boolean validLineReplyTemplate(final String value) {
         if (value == null || value.trim().isEmpty()
-                || value.codePointCount(0, value.length()) > 80) {
-            return false;
-        }
+                || value.codePointCount(0, value.length()) > 200) return false;
         for (int i = 0; i < value.length();) {
             final int cp = value.codePointAt(i);
             final int type = Character.getType(cp);
-            if (Character.isISOControl(cp)
-                    || type == Character.FORMAT
+            if (Character.isISOControl(cp) || type == Character.FORMAT
                     || type == Character.LINE_SEPARATOR
-                    || type == Character.PARAGRAPH_SEPARATOR) {
-                return false;
-            }
+                    || type == Character.PARAGRAPH_SEPARATOR) return false;
             i += Character.charCount(cp);
         }
         return true;
@@ -817,14 +559,13 @@ public final class XiaomiRobustnessPolicy {
 
     public enum Verdict { CONFIRMED, REFUTED, UNDECIDED }
 
-    /** Counters a verdict is computed from; filled by diagnostics. */
+    /** Counters a verdict is computed from; filled by diagnostics.
+     * Only counters the remaining findings read are kept; the
+     * settled burst / window / boundary / attribution findings
+     * (and their counters) were removed 2026-12-29. */
     public static final class Evidence {
         public int capabilityRequests;
         public int capabilityResponses;
-        public int firstBurstResponses;
-        public int batteryAttempts;
-        public long batteryMs = -1;
-        public int txWindowWarnings;
         public int parseFailures;
         public int decryptFailures;
         public int unknownCommands;
@@ -832,20 +573,13 @@ public final class XiaomiRobustnessPolicy {
         public int duplicates;
         public int seqGaps;
         public int preAuthDropped;
-        public int windowDropped;
-        public int capabilityRequestEvents;
         public int standingFilesChecked;
         public int received;
-        public int processed;
         public int reauths;
-        public boolean authStatusAbsent;
         public boolean standingDataSeen;
         public boolean standingDataChecked;
         public boolean notSentReceived;
         public boolean heartRateAdoptedRecorded;
-        public long firstResponseMs = -1;
-        public long singleProbeResponseMs = -1;
-        public String condition = Condition.BASELINE.name();
         public int rerequests;
     }
 
@@ -857,49 +591,6 @@ public final class XiaomiRobustnessPolicy {
      */
     public static String[] findings(final Evidence e) {
         final java.util.List<String> out = new java.util.ArrayList<>();
-        // Initial burst unanswered: many distinct requests, no
-        // first-burst response, and few responses overall. The
-        // overall-response guard keeps a successful delayed or
-        // paced burst (BURST_DELAY_10S, PACED_*) from ever being
-        // reported as unanswered, even if the first-burst counter
-        // and the condition disagree.
-        final boolean burstUnanswered = e.capabilityRequests >= 10
-                && e.firstBurstResponses == 0 && e.capabilityResponses < 10;
-        if (burstUnanswered) {
-            out.add("initial-burst-unanswered: CONFIRMED (distinct requests="
-                    + e.capabilityRequests + ", request events="
-                    + e.capabilityRequestEvents + ", responses="
-                    + e.capabilityResponses + ", first-burst responses=0"
-                    + ", condition=" + e.condition
-                    + ", window-dropped=" + e.windowDropped + ")");
-        } else if (e.firstBurstResponses > 0 || e.capabilityResponses >= 10) {
-            out.add("initial-burst-unanswered: REFUTED (first-burst responses="
-                    + e.firstBurstResponses + ", responses="
-                    + e.capabilityResponses + ", condition=" + e.condition + ")");
-        } else {
-            out.add("initial-burst-unanswered: UNDECIDED (too few requests recorded)");
-        }
-        // Single re-send answered: battery arrived only on a retry.
-        if (e.batteryMs >= 0 && e.batteryAttempts > 1) {
-            out.add("single-resend-answered: CONFIRMED (battery via request #"
-                    + e.batteryAttempts + ")");
-        } else if (e.batteryMs >= 0 && e.batteryAttempts == 1) {
-            out.add("single-resend-answered: REFUTED for battery (first request answered)");
-        } else {
-            out.add("single-resend-answered: UNDECIDED (battery not received)");
-        }
-        // TX window overflow as cause: refuted when warnings are zero
-        // yet the burst still went unanswered.
-        if (e.txWindowWarnings == 0 && e.windowDropped == 0 && burstUnanswered) {
-            out.add("tx-window-overflow-is-cause: REFUTED (warnings=0, window-dropped=0,"
-                    + " still unanswered)");
-        } else if ((e.txWindowWarnings > 0 || e.windowDropped > 0)
-                && e.firstBurstResponses == 0) {
-            out.add("tx-window-overflow-is-cause: UNDECIDED (warnings="
-                    + e.txWindowWarnings + "; compare NO_WINDOW condition)");
-        } else {
-            out.add("tx-window-overflow-is-cause: UNDECIDED");
-        }
         // No receive-side loss: every loss-shaped counter must be
         // zero, not only parse/decrypt. Unknown commands, unknown
         // channels, sequence gaps, duplicates (a resend means an
@@ -922,41 +613,9 @@ public final class XiaomiRobustnessPolicy {
         } else {
             out.add("receive-side-loss: UNDECIDED (nothing received yet)");
         }
-        out.add(e.authStatusAbsent
-                ? "auth-status-absent-not-failure: CONFIRMED (status fields absent in accepted handshake)"
-                : "auth-status-absent-not-failure: UNDECIDED (absent status not observed this session)");
-        // Not-ready window boundary from single-probe timing.
-        if (e.singleProbeResponseMs >= 0) {
-            out.add("post-auth-not-ready-boundary: probe answered at +"
-                    + e.singleProbeResponseMs + " ms under " + e.condition
-                    + " (boundary at or before this delay)");
-        } else if (e.condition.startsWith("SINGLE_")) {
-            out.add("post-auth-not-ready-boundary: probe unanswered under " + e.condition
-                    + " (boundary after this delay)");
-        } else {
-            out.add("post-auth-not-ready-boundary: UNDECIDED (run SINGLE_1S/3S/5S)");
-        }
-        out.add("effect-attribution: condition=" + e.condition
-                + " (compare one-variable conditions; no attribution from a single run)");
         out.add(e.reauths > 0
                 ? "reauth-trigger: re-authentications=" + e.reauths + " (see events for trigger)"
                 : "reauth-trigger: none this session");
-        // Observed 2026-12-28: 20:38 re-authentication second burst
-        // answered 23 capabilities; 21:20 no re-authentication
-        // (merged=0) reproduced the unanswered initial burst with
-        // only battery (via retry) and weather locations responding.
-        // That pairing strengthens the post-auth not-ready window and
-        // the re-authentication-as-rescue reading; neither is closed
-        // until SINGLE_1S/3S/5S and BURST_DELAY_10S runs are recorded.
-        if (e.reauths == 0 && burstUnanswered) {
-            out.add("reauth-rescue-hypothesis: SUPPORTED (no re-authentication, "
-                    + "initial burst unanswered reproduced)");
-        } else if (e.reauths > 0 && e.capabilityResponses >= 10) {
-            out.add("reauth-rescue-hypothesis: SUPPORTED (capabilities answered "
-                    + "in a session with re-authentication)");
-        } else {
-            out.add("reauth-rescue-hypothesis: UNDECIDED");
-        }
         if (e.rerequests == 0 && e.capabilityRequests >= 10
                 && e.capabilityResponses < e.capabilityRequests) {
             out.add("staggered-rerequest: not yet fired at verdict time (count=0); "
@@ -964,7 +623,7 @@ public final class XiaomiRobustnessPolicy {
         }
         out.add(e.heartRateAdoptedRecorded
                 ? "heart-rate-adopted-packet: recorded on screen (value not stored)"
-                : "heart-rate-adopted-packet: UNDECIDED (no manual measurement recorded)");
+                : "heart-rate-adopted-packet: UNDECIDED (none recorded)");
         if (e.standingDataSeen) {
             out.add("standing-data: CONFIRMED present (value not stored, files checked="
                     + e.standingFilesChecked + ")");

@@ -68,7 +68,7 @@ public final class XiaomiConnectionDiagnostics {
 
     /** How a capability is requested: an existing Java-side request that may
      * be re-sent, or receive-only (never sent by this code). */
-    public enum Mode { EXISTING, NOT_SENT }
+    public enum Mode { EXISTING, NOT_SENT, PROBE }
 
     public static final class Capability {
         public final String label;
@@ -90,12 +90,13 @@ public final class XiaomiConnectionDiagnostics {
 
     /**
      * Capability table. Numbers reference the Java-side service constants so
-     * there is a single source. Entries marked NOT_SENT are receive-only:
-     * their numbers (or, for DND sync, the setting number) rest on proto
-     * comments only, so nothing is sent for them; a command the watch sends
-     * on its own is recorded instead. Changing a NOT_SENT entry to
-     * EXISTING requires recorded evidence (a spontaneous command from
-     * the watch or a Java-side send path in another device family)
+     * there is a single source. Entries marked PROBE rest on proto
+     * comments plus the official feature list, so they are never sent
+     * automatically: only an explicit tap on the diagnostics screen
+     * sends the three read-only GETs once, and the response (or its
+     * absence / empty shape) is recorded as evidence. No SET is sent
+     * and no preference is changed from a probe response. Changing a
+     * PROBE entry to EXISTING requires that recorded probe response
      * noted in the ledger, and the send-path scan script must pass.
      */
     public static final Capability[] CAPABILITIES = {
@@ -103,9 +104,10 @@ public final class XiaomiConnectionDiagnostics {
             new Capability("Device info / firmware", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_DEVICE_INFO, Mode.EXISTING),
             new Capability("Camera remote", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_CAMERA_REMOTE_GET, Mode.EXISTING),
             new Capability("Password feature", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_PASSWORD_GET, Mode.EXISTING),
-            new Capability("DND sync (misc setting get)", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_MISC_SETTING_GET, Mode.NOT_SENT),
-            new Capability("Raise to wake", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_RAISE_TO_WAKE_GET, Mode.NOT_SENT),
-            new Capability("Simple widgets / app layout", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET, Mode.NOT_SENT),
+            new Capability("DND sync (misc setting get)", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_MISC_SETTING_GET, Mode.PROBE),
+            new Capability("Raise to wake", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_RAISE_TO_WAKE_GET, Mode.PROBE),
+            new Capability("Simple widgets / app layout", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET, Mode.PROBE),
+            new Capability("App layout (list/grid)", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_APP_LAYOUT_GET, Mode.PROBE),
             new Capability("Display items / app layout", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_DISPLAY_ITEMS_GET, Mode.EXISTING),
             new Capability("Workout types", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_WORKOUT_TYPES_GET, Mode.EXISTING),
             new Capability("Widget screens", XiaomiSystemService.COMMAND_TYPE, XiaomiSystemService.CMD_WIDGET_SCREENS_GET, Mode.EXISTING),
@@ -199,8 +201,6 @@ public final class XiaomiConnectionDiagnostics {
         public int ackReceived;
         public int firstBurstResponses;
         public long firstResponseMs = -1;
-        public long singleProbeResponseMs = -1;
-        public String condition = XiaomiRobustnessPolicy.Condition.BASELINE.name();
         public String events = "";
         public String timings = "";
         public String unhandled = "";
@@ -223,15 +223,11 @@ public final class XiaomiConnectionDiagnostics {
         /** feat_* preference keys that appeared this session
          * (settings-UI appearance check; key names only). */
         public String featKeys = "";
-        // Dedicated Remaining-evidence counters (judicial audit
-        // 2026-12-29, point 4). These used to be judged by
+        // Blood-pressure sample presence counter (judicial audit
+        // 2026-12-29, point 4): judged by counter, not by
         // substring search over the bounded event list, so an
-        // event pushed out of the bound read as "no". Counts
-        // only; no text, number or health value.
-        public int isCallTestSent;
-        public int isCallTestReplyReturned;
-        public int isCallTestRejectOrIgnore;
-        public int isCallTestDismissedOrDeleted;
+        // event pushed out of the bound does not read as "no".
+        // Count only; no value.
         public int bloodPressureSampleReceived;
         // Per-capability receive accounting (command numbers,
         // times and counts only; no payload or personal data):
@@ -271,6 +267,24 @@ public final class XiaomiConnectionDiagnostics {
         // appended, so layout refreshes cannot crowd the
         // evidence list above out of its bound).
         public String layoutSummary = "";
+        // Detailed command timeline (latest 200 entries):
+        // "+<relMs>ms rx|tx <type>:<subtype> len=<payload bytes>"
+        // for every protobuf command received or handed to the
+        // transport, unknown and unhandled included. Direction,
+        // command numbers, relative time and payload length only:
+        // never payload content, text, health values or addresses.
+        // timelineDropped counts older entries pushed out of the
+        // bound, so the truncation is shown, never silent.
+        public String timeline = "";
+        public int timelineDropped;
+        // A/B condition written by records from before the A/B
+        // experiment was removed (field 16). Read-only: new
+        // records never set it, it is preserved verbatim when an
+        // old record is re-saved, shown in the report, and a
+        // non-BASELINE value excludes the record from the battery
+        // verdict because that connection ran under altered
+        // pacing/retry behaviour.
+        public String legacyCondition = "";
         public final Set<String> requests = new LinkedHashSet<>();
         public final Set<String> responses = new LinkedHashSet<>();
 
@@ -287,17 +301,20 @@ public final class XiaomiConnectionDiagnostics {
                     + "," + preAuthDropped + "," + badPayloadDropped + "," + badStatusDropped
                     + "," + heldPreAuthSends + "," + notificationsSent
                     + "," + firstBurstResponses + "," + firstResponseMs
-                    + "," + singleProbeResponseMs + "," + ackSent + "," + ackReceived
+                    + ",-1," + ackSent + "," + ackReceived
                     + "," + authMs + "," + authCompleted + "," + failed
                     + "," + heldExpired + "," + windowDropped + "," + requestEvents
                     + "," + standingChecked + "," + standingSeen + "," + dataPacketsSent
                     + "," + emptyResponseDropped + "," + missingRequiredDropped
                     + "," + noSubtypeDropped
-                    + "," + isCallTestSent + "," + isCallTestReplyReturned
-                    + "," + isCallTestRejectOrIgnore
-                    + "," + isCallTestDismissedOrDeleted
-                    + "," + bloodPressureSampleReceived
-                    + "|" + sanitize(condition) + "|" + sanitize(events)
+                    // Neutral values keep the positions of the
+                    // counters and field written by older records,
+                    // so records from before and after still parse
+                    // with every later field in place.
+                    + ",0,0,0,0," + bloodPressureSampleReceived
+                    + "," + timelineDropped
+                    + "|" + sanitize(legacyCondition)
+                    + "|" + sanitize(events)
                     + "|" + sanitize(timings) + "|" + sanitize(unhandled)
                     + "|" + sanitize(windowDroppedItems)
                     + "|" + sanitize(featKeys)
@@ -309,7 +326,8 @@ public final class XiaomiConnectionDiagnostics {
                     + "|" + sanitize(lastRequestTimes)
                     + "|" + sanitize(outstandingRequests)
                     + "|" + sanitize(unsent3Evidence)
-                    + "|" + sanitize(layoutSummary);
+                    + "|" + sanitize(layoutSummary)
+                    + "|" + sanitize(timeline);
         }
 
         static Session deserialize(final String line) {
@@ -367,7 +385,6 @@ public final class XiaomiConnectionDiagnostics {
                     if (v.length > 14) s.notificationsSent = (int) v[14];
                     if (v.length > 15) s.firstBurstResponses = (int) v[15];
                     if (v.length > 16) s.firstResponseMs = v[16];
-                    if (v.length > 17) s.singleProbeResponseMs = v[17];
                     if (v.length > 18) s.ackSent = (int) v[18];
                     if (v.length > 19) s.ackReceived = (int) v[19];
                     if (v.length > 20) s.authMs = v[20];
@@ -382,15 +399,16 @@ public final class XiaomiConnectionDiagnostics {
                     if (v.length > 29) s.emptyResponseDropped = (int) v[29];
                     if (v.length > 30) s.missingRequiredDropped = (int) v[30];
                     if (v.length > 31) s.noSubtypeDropped = (int) v[31];
-                    // Appended counters; older records end before
-                    // these and read as 0.
-                    if (v.length > 32) s.isCallTestSent = (int) v[32];
-                    if (v.length > 33) s.isCallTestReplyReturned = (int) v[33];
-                    if (v.length > 34) s.isCallTestRejectOrIgnore = (int) v[34];
-                    if (v.length > 35) s.isCallTestDismissedOrDeleted = (int) v[35];
                     if (v.length > 36) s.bloodPressureSampleReceived = (int) v[36];
+                    if (v.length > 37) s.timelineDropped = (int) v[37];
                 }
-                if (p.length > 16) s.condition = p[16];
+                // p[16] is the legacy A/B condition older records
+                // wrote; new records write it empty. It is held
+                // read-only (see legacyCondition) so the report can
+                // name it and the verdict can exclude non-BASELINE
+                // records, instead of silently treating an altered
+                // connection as a normal one.
+                if (p.length > 16) s.legacyCondition = p[16];
                 if (p.length > 17) s.events = p[17];
                 if (p.length > 18) s.timings = p[18];
                 if (p.length > 19) s.unhandled = p[19];
@@ -408,6 +426,8 @@ public final class XiaomiConnectionDiagnostics {
                 if (p.length > 28) s.outstandingRequests = p[28];
                 if (p.length > 29) s.unsent3Evidence = p[29];
                 if (p.length > 30) s.layoutSummary = p[30];
+                // Appended timeline field; older records read empty.
+                if (p.length > 31) s.timeline = p[31];
                 return s;
             } catch (final NumberFormatException e) {
                 return null;
@@ -429,7 +449,6 @@ public final class XiaomiConnectionDiagnostics {
     private static List<Session> cachedSessions;
     private static String pendingAuth = "";
     private static int pendingTxWin = -1;
-    private static int pendingTxWarnings;
     private static long lastPersistMs;
 
     /** The session recording goes to: the authenticated session, or
@@ -442,7 +461,6 @@ public final class XiaomiConnectionDiagnostics {
             pending = new Session();
             pending.startMs = System.currentTimeMillis();
             pending.authCompleted = 0;
-            pending.condition = condition().name();
         }
         return pending;
     }
@@ -481,12 +499,11 @@ public final class XiaomiConnectionDiagnostics {
      * and the Remaining-evidence counters add, so nothing the
      * report shows is lost in the merge. The only fields not
      * taken from src are the connection-identity fields
-     * (startMs, authMs, deviceTag, condition), which stay
-     * dst's because dst is the connection being continued;
-     * they are filled from src only when dst has none.
-     * batteryMs keeps dst's first-battery time when present
-     * (first arrival is the measurement), likewise
-     * firstResponseMs / singleProbeResponseMs keep the
+     * (startMs, authMs, deviceTag), which stay dst's because
+     * dst is the connection being continued; they are filled
+     * from src only when dst has none. batteryMs keeps dst's
+     * first-battery time when present (first arrival is the
+     * measurement), likewise firstResponseMs keeps the
      * earliest recorded value. standingSeen is a presence
      * flag, so it merges by OR, not by sum.
      */
@@ -495,9 +512,6 @@ public final class XiaomiConnectionDiagnostics {
         if (dst.startMs <= 0) dst.startMs = src.startMs;
         if (dst.authMs <= 0) dst.authMs = src.authMs;
         if (dst.deviceTag.isEmpty()) dst.deviceTag = src.deviceTag;
-        if (dst.condition == null || dst.condition.isEmpty()) {
-            dst.condition = src.condition;
-        }
         if (dst.auth.isEmpty()) dst.auth = src.auth;
         if (dst.firmware.isEmpty()) dst.firmware = src.firmware;
         if (dst.model.isEmpty()) dst.model = src.model;
@@ -509,11 +523,6 @@ public final class XiaomiConnectionDiagnostics {
                 || (src.firstResponseMs >= 0
                         && src.firstResponseMs < dst.firstResponseMs)) {
             dst.firstResponseMs = src.firstResponseMs;
-        }
-        if (dst.singleProbeResponseMs < 0
-                || (src.singleProbeResponseMs >= 0
-                        && src.singleProbeResponseMs < dst.singleProbeResponseMs)) {
-            dst.singleProbeResponseMs = src.singleProbeResponseMs;
         }
         // Counters add.
         dst.batteryAttempts += src.batteryAttempts;
@@ -548,10 +557,6 @@ public final class XiaomiConnectionDiagnostics {
         dst.standingChecked += src.standingChecked;
         dst.standingSeen = Math.max(dst.standingSeen, src.standingSeen);
         dst.dataPacketsSent += src.dataPacketsSent;
-        dst.isCallTestSent += src.isCallTestSent;
-        dst.isCallTestReplyReturned += src.isCallTestReplyReturned;
-        dst.isCallTestRejectOrIgnore += src.isCallTestRejectOrIgnore;
-        dst.isCallTestDismissedOrDeleted += src.isCallTestDismissedOrDeleted;
         dst.bloodPressureSampleReceived += src.bloodPressureSampleReceived;
         // Sets and counted lists union / sum per key.
         dst.requests.addAll(src.requests);
@@ -577,6 +582,12 @@ public final class XiaomiConnectionDiagnostics {
         dst.lastRequestTimes = mergeLastRequestTimes(
                 dst.lastRequestTimes, src.lastRequestTimes);
         dst.events = mergeEvents(dst.events, src.events);
+        final int timelineBefore = timelineEntryCount(dst.timeline)
+                + timelineEntryCount(src.timeline);
+        dst.timeline = mergeTimeline(dst.timeline, dst.startMs,
+                src.timeline, src.startMs);
+        dst.timelineDropped += src.timelineDropped
+                + Math.max(0, timelineBefore - timelineEntryCount(dst.timeline));
         for (final String entry : src.notes.split("; ")) {
             dst.notes = appendNote(dst.notes, entry);
         }
@@ -951,23 +962,18 @@ public final class XiaomiConnectionDiagnostics {
         return joined;
     }
 
-    static synchronized void resetForTest() {
+    /** Test-only: drop all in-memory diagnostic state. */
+    public static synchronized void resetForTest() {
         current = null;
         pending = null;
         cachedSessions = null;
         pendingAuth = "";
         pendingTxWin = -1;
-        pendingTxWarnings = 0;
         lastPersistMs = 0;
-        activeCondition = null;
-        activeRepliesTest = null;
         standingObservation = "";
         standingObservationForMs = Long.MIN_VALUE;
         worldClockCodesObservation = "";
-        try {
-            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
-        } catch (final Exception ignored) {
-        }
+        legacyKeysPurged = false;
     }
 
     private XiaomiConnectionDiagnostics() {
@@ -985,141 +991,56 @@ public final class XiaomiConnectionDiagnostics {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    private static final String PREF_CONDITION = "ab_condition";
+    // Keys written by diagnostics that no longer exist (the A/B
+    // condition, the replies-allowed experiment and the four old
+    // hand-entered records). They are deleted on first load and
+    // on screen display, not only when the records are cleared,
+    // so values entered on the old debug screen do not stay
+    // stored with no way to see or delete them.
+    private static final String[] LEGACY_KEYS = {
+            "ab_condition", "replies_allowed_test",
+            "manual_workout_memo"};
+    private static boolean legacyKeysPurged;
 
-    /** Selected A/B condition; BASELINE unless changed on the debug screen. */
-    public static XiaomiRobustnessPolicy.Condition condition() {
-        try {
-            return XiaomiRobustnessPolicy.Condition.fromName(
-                    prefs().getString(PREF_CONDITION, ""));
-        } catch (final Exception e) {
-            return XiaomiRobustnessPolicy.Condition.BASELINE;
-        }
-    }
-
-    public static void setCondition(final XiaomiRobustnessPolicy.Condition condition) {
-        prefs().edit().putString(PREF_CONDITION, condition.name()).apply();
-    }
-
-    /** Condition of the connection in progress. The stored
-     * selection is one-shot (reset to BASELINE when consumed), so
-     * behaviour during the connection must read this, not the
-     * stored selection: otherwise NO_WINDOW / NO_RETRY would stop
-     * applying the moment authentication succeeds. */
-    private static XiaomiRobustnessPolicy.Condition activeCondition;
-
-    public static synchronized XiaomiRobustnessPolicy.Condition effectiveCondition() {
-        return activeCondition != null ? activeCondition : condition();
-    }
-
-    private static final String PREF_REPLIES_TEST = "replies_allowed_test";
-
-    /**
-     * repliesAllowed experiment state for the connection in
-     * progress, or null when no connection has consumed the
-     * stored arming yet. The experiment is one connection only:
-     * turning it on while connected applies to that connection,
-     * turning it on while disconnected arms the next connection
-     * only. Either way it turns itself off when that connection
-     * ends (including an attempt that ends before
-     * authentication) and never carries into a later connection.
-     */
-    private static Boolean activeRepliesTest;
-
-    /**
-     * Incremented every time the user stops the experiment
-     * (switch off, or records cleared). The notification
-     * service compares it with the generation it last saw
-     * and ends its outstanding-test guard when it changes,
-     * so stopping the experiment on this screen also ends
-     * the canned-SMS / reject guard in the service instead
-     * of leaving it up until disconnect (judicial audit
-     * 2026-12-29, point 2). The one-per-connection sent mark
-     * in the service is not reset by this.
-     */
-    private static volatile int repliesTestStopGeneration;
-
-    public static int repliesTestStopGeneration() {
-        return repliesTestStopGeneration;
-    }
-
-    private static boolean storedRepliesTest() {
-        try {
-            return prefs().getBoolean(PREF_REPLIES_TEST, false);
-        } catch (final Exception e) {
-            return false;
-        }
-    }
-
-    /**
-     * Whether the experiment switch shows as on: armed for the
-     * next connection, or active for the connection in
-     * progress. Off by default, set only from the debug screen,
-     * never automatic. When active, app notifications that
-     * contain no phone number are sent with repliesAllowed
-     * while no call is in progress, to measure whether the
-     * watch offers and returns a canned reply for app
-     * notifications. A returned reply is recorded by length
-     * only and never acted on, whatever shape its destination
-     * has; the only SMS path is a canned reply to a ringing
-     * incoming call whose number matches.
-     */
-    public static synchronized boolean repliesAllowedTest() {
-        return activeRepliesTest != null ? activeRepliesTest
-                : storedRepliesTest();
-    }
-
-    /** Whether the experiment is active for this connection.
-     * An arming stored while disconnected is not active until
-     * that next connection authenticates. */
-    public static synchronized boolean repliesAllowedTestForCurrentConnection() {
-        return activeRepliesTest != null && activeRepliesTest;
-    }
-
-    public static synchronized void setRepliesAllowedTest(final boolean enabled) {
-        if (!enabled) {
-            activeRepliesTest = null;
-            repliesTestStopGeneration++;
-            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
+    private static synchronized void purgeLegacyKeysLocked() {
+        if (legacyKeysPurged) {
             return;
         }
-        if (current != null) {
-            // Connected: this connection is the one connection.
-            // (An attempt still before authentication takes the
-            // arming below and consumes it when it authenticates.)
-            activeRepliesTest = Boolean.TRUE;
-            prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
-        } else {
-            // Disconnected: arm the next connection only. The
-            // stored arming is consumed when it authenticates.
-            activeRepliesTest = null;
-            prefs().edit().putBoolean(PREF_REPLIES_TEST, true).apply();
+        legacyKeysPurged = true;
+        final SharedPreferences.Editor editor = prefs().edit();
+        for (final String key : LEGACY_KEYS) {
+            editor.remove(key);
         }
+        editor.apply();
     }
 
-    /** Consume any stored arming into the connection that just
-     * authenticated; the stored switch returns to off so a
-     * later connection starts with the experiment off. */
-    private static void consumeRepliesTestLocked() {
-        if (activeRepliesTest == null) {
-            activeRepliesTest = storedRepliesTest();
-        }
-        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
-    }
-
-    // Manual records: alternatives for features with no evidenced
-    // watch protocol path (blood pressure, cycle, travel time,
-    // workout memo). Entered by hand on the debug screen, stored
+    // Manual records: entered by hand on the debug screen, stored
     // only in private preferences on this phone, shown only on
     // that screen, never included in the shared masked report,
     // and deleted together with the diagnostics records.
+    // Phone-side records for the not-sent items: the desired
+    // raise-to-wake window and sensitivity, and the desired
+    // app-layout and simple-widgets choices. Recorded so the
+    // watch-side setting can be matched by hand; never sent
+    // (no evidenced command). DND sync is covered by the
+    // existing global notification filter preference instead
+    // of a record.
+    public static final String MANUAL_RAISE_WINDOW = "manual_raise_window";
+    public static final String MANUAL_RAISE_SENSITIVITY = "manual_raise_sensitivity";
+    public static final String MANUAL_APP_LAYOUT = "manual_app_layout";
+    public static final String MANUAL_SIMPLE_WIDGETS = "manual_simple_widgets";
+    // Restored phone-only alternatives (no evidenced watch path,
+    // nothing sent): blood pressure, cycle start, moving time
+    // and a LINE reply template for the open-on-phone route.
     public static final String MANUAL_BLOOD_PRESSURE = "manual_blood_pressure";
     public static final String MANUAL_CYCLE_START = "manual_cycle_start";
     public static final String MANUAL_TRAVEL_MINUTES = "manual_travel_minutes";
-    public static final String MANUAL_WORKOUT_MEMO = "manual_workout_memo";
+    public static final String MANUAL_LINE_REPLY = "manual_line_reply_template";
     private static final String[] MANUAL_KEYS = {
+            MANUAL_RAISE_WINDOW, MANUAL_RAISE_SENSITIVITY,
+            MANUAL_APP_LAYOUT, MANUAL_SIMPLE_WIDGETS,
             MANUAL_BLOOD_PRESSURE, MANUAL_CYCLE_START,
-            MANUAL_TRAVEL_MINUTES, MANUAL_WORKOUT_MEMO};
+            MANUAL_TRAVEL_MINUTES, MANUAL_LINE_REPLY};
 
     public static String manualRecord(final String key) {
         try {
@@ -1136,39 +1057,40 @@ public final class XiaomiConnectionDiagnostics {
 
     /** Screen-only manual-record display; never part of report(). */
     public static String manualRecordsDisplay() {
+        purgeLegacyKeysLocked();
         final StringBuilder sb = new StringBuilder();
         sb.append("\nManual records (this phone only, not shared)\n");
-        sb.append("  blood pressure: ").append(displayOrUnset(MANUAL_BLOOD_PRESSURE)).append('\n');
-        sb.append("  cycle start: ").append(cycleDisplay()).append('\n');
-        sb.append("  travel minutes: ").append(travelDisplay()).append('\n');
-        sb.append("  workout memo: ").append(displayOrUnset(MANUAL_WORKOUT_MEMO)).append('\n');
+        sb.append("  raise-to-wake window (set on watch by hand): ")
+                .append(displayOrUnset(MANUAL_RAISE_WINDOW)).append('\n');
+        sb.append("  raise-to-wake sensitivity (desired value, set on watch by hand): ")
+                .append(displayOrUnset(MANUAL_RAISE_SENSITIVITY)).append('\n');
+        sb.append("  app layout choice (list/grid, set on watch by hand): ")
+                .append(displayOrUnset(MANUAL_APP_LAYOUT)).append('\n');
+        sb.append("  simple widgets choice (on/off, set on watch by hand): ")
+                .append(displayOrUnset(MANUAL_SIMPLE_WIDGETS)).append('\n');
+        sb.append("  blood pressure (manual, this phone only): ")
+                .append(displayOrUnset(MANUAL_BLOOD_PRESSURE)).append('\n');
+        final String cycle = manualRecord(MANUAL_CYCLE_START);
+        final long elapsed = cycle.isEmpty() ? -1
+                : XiaomiRobustnessPolicy.cycleElapsedDays(cycle,
+                        java.time.LocalDate.now().toString());
+        sb.append("  cycle start (manual, no prediction): ")
+                .append(cycle.isEmpty() ? "(not entered)"
+                        : cycle + (elapsed >= 0 ? " (" + elapsed + " days ago)" : ""))
+                .append('\n');
+        final String travel = manualRecord(MANUAL_TRAVEL_MINUTES);
+        sb.append("  moving time (manual): ")
+                .append(travel.isEmpty() ? "(not entered)"
+                        : XiaomiRobustnessPolicy.travelMinutesDisplay(travel))
+                .append('\n');
+        sb.append("  LINE reply template (open on phone, then paste): ")
+                .append(displayOrUnset(MANUAL_LINE_REPLY)).append('\n');
         return sb.toString();
     }
 
     private static String displayOrUnset(final String key) {
         final String value = manualRecord(key);
         return value.isEmpty() ? "(not entered)" : value;
-    }
-
-    // Screen-only derived display for the manual cycle start:
-    // elapsed days only, no assumed cycle length or prediction.
-    private static String cycleDisplay() {
-        final String value = manualRecord(MANUAL_CYCLE_START);
-        if (value.isEmpty()) {
-            return "(not entered)";
-        }
-        final long days = XiaomiRobustnessPolicy.cycleElapsedDays(
-                value, java.time.LocalDate.now().toString());
-        return days < 0 ? value : value + " (" + days + " days ago)";
-    }
-
-    private static String travelDisplay() {
-        final String value = manualRecord(MANUAL_TRAVEL_MINUTES);
-        if (value.isEmpty()) {
-            return "(not entered)";
-        }
-        final String display = XiaomiRobustnessPolicy.travelMinutesDisplay(value);
-        return display.isEmpty() ? value : display;
     }
 
     // Screen-only observations that may identify configured
@@ -1225,6 +1147,7 @@ public final class XiaomiConnectionDiagnostics {
 
     private static synchronized List<Session> loadLocked() {
         if (cachedSessions == null) {
+            purgeLegacyKeysLocked();
             cachedSessions = new ArrayList<>();
             final String stored = prefs().getString(PREF_SESSIONS, "");
             if (stored != null && !stored.isEmpty()) {
@@ -1299,16 +1222,6 @@ public final class XiaomiConnectionDiagnostics {
         if (target.txWin != txWin) {
             target.txWin = txWin;
             persistLocked();
-        }
-    }
-
-    public static synchronized void onTxWindowWarning() {
-        if (current != null) {
-            current.txWindowWarnings++;
-            persistLocked();
-        } else {
-            pendingTxWarnings++;
-            targetLocked().txWindowWarnings++;
         }
     }
 
@@ -1387,17 +1300,11 @@ public final class XiaomiConnectionDiagnostics {
                 absorb(current, pending);
                 pending = null;
             }
-            pendingTxWarnings = 0;
-            if (activeCondition == null) {
-                activeCondition = condition();
-            }
-            consumeRepliesTestLocked();
             persistForceLocked();
             return false;
         }
         current = pending != null ? pending : new Session();
         pending = null;
-        current.condition = condition().name();
         if (current.startMs <= 0) {
             current.startMs = now;
         }
@@ -1410,9 +1317,6 @@ public final class XiaomiConnectionDiagnostics {
             current.txWin = pendingTxWin;
         }
         current.deviceTag = deviceTag;
-        pendingTxWarnings = 0;
-        activeCondition = condition();
-        consumeRepliesTestLocked();
         persistForceLocked();
         return true;
     }
@@ -1436,17 +1340,11 @@ public final class XiaomiConnectionDiagnostics {
             }
         }
         pending = null;
-        activeCondition = null;
-        // One connection only: the experiment ends with this
-        // connection (or attempt) and does not stay on.
-        activeRepliesTest = null;
-        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
         // Keep the finished session visible until the next connection.
         persistForceLocked();
         current = null;
         pendingAuth = "";
         pendingTxWin = -1;
-        pendingTxWarnings = 0;
     }
 
     public static synchronized void onRequest(final int type, final int subtype) {
@@ -1708,11 +1606,204 @@ public final class XiaomiConnectionDiagnostics {
         return timings.isEmpty() ? entry : timings + "," + entry;
     }
 
+    /** Evidence log for features without an evidenced path
+     * (cycle, moving time, blood pressure, app-notification
+     * reply): numbers and length only, with the relative time
+     * added by event(). Never payload content, personal data
+     * or health values. Kind is a fixed internal label. */
+    public static synchronized void onEvidenceNumbers(
+            final String kind, final int length, final int... numbers) {
+        event(evidenceEntry(kind, length, numbers));
+    }
+
+    static String evidenceEntry(final String kind, final int length,
+                                final int... numbers) {
+        final StringBuilder sb = new StringBuilder("evidence ");
+        sb.append(kind == null ? "unknown" : kind.replaceAll("[^a-zA-Z0-9_-]", "_"));
+        for (final int n : numbers) {
+            sb.append(' ').append(n);
+        }
+        sb.append(" len=").append(Math.max(0, length));
+        return sb.toString();
+    }
+
     public static synchronized void event(final String what) {
         final Session target = targetLocked();
         target.events = appendEvent(target.events,
                 System.currentTimeMillis() - target.startMs, what);
         persistLocked();
+    }
+
+    /** Newest command-timeline entries kept per session. */
+    static final int TIMELINE_MAX_ENTRIES = 200;
+
+    /**
+     * Detailed debug timeline: every protobuf command received
+     * (rx, including unknown, unhandled, pre-auth-dropped and
+     * unparsable, the last as -1:-1) and every command handed to
+     * the transport (tx; a command held before authentication is
+     * recorded when it is flushed, and a later send-window drop
+     * stays visible in the counters and events). Only direction,
+     * type:subtype, relative time and payload length are stored:
+     * never payload content, notification text, health values or
+     * addresses. This replaces the old tracked-only "send X:Y"
+     * event, so a send is recorded once, here, with its length.
+     * Data-channel chunks and ack/session packets carry no
+     * type:subtype and stay in their existing counters/events.
+     */
+    public static synchronized void onCommandTimeline(final boolean sent,
+                                                      final int type,
+                                                      final int subtype,
+                                                      final int payloadLength) {
+        onCommandTimeline(sent, type, subtype, payloadLength,
+                System.currentTimeMillis());
+    }
+
+    static synchronized void onCommandTimeline(final boolean sent,
+                                               final int type,
+                                               final int subtype,
+                                               final int payloadLength,
+                                               final long nowMs) {
+        final Session target = targetLocked();
+        final String entry = timelineEntry(nowMs - target.startMs,
+                sent, type, subtype, payloadLength);
+        final int before = timelineEntryCount(target.timeline);
+        target.timeline = appendTimeline(target.timeline, entry);
+        target.timelineDropped += Math.max(0,
+                before + 1 - timelineEntryCount(target.timeline));
+        persistLocked();
+    }
+
+    /** Activity-file evidence (standing daily summary etc.):
+     * file type/subtype/detail numbers, relative time and length
+     * only; never file content or health values. */
+    public static synchronized void onActivityFileTimeline(
+            final int type, final int subtype, final int detail,
+            final int payloadLength) {
+        final Session target = targetLocked();
+        final String entry = "+" + (System.currentTimeMillis() - target.startMs)
+                + "ms rx file " + type + ":" + subtype + ":" + detail
+                + " len=" + Math.max(0, payloadLength);
+        final int before = timelineEntryCount(target.timeline);
+        target.timeline = appendTimeline(target.timeline, entry);
+        target.timelineDropped += Math.max(0,
+                before + 1 - timelineEntryCount(target.timeline));
+        persistLocked();
+    }
+
+    /**
+     * Unknown-field skeleton for evidence-missing responses:
+     * field numbers, wire types and lengths only. Values, text,
+     * personal data and health values are never recorded.
+     * Input entries are "field:wire:length" triples built by the
+     * caller from the parsed unknown-field set; malformed or
+     * out-of-range triples are dropped, output is bounded.
+     */
+    static String unknownFieldSkeleton(final java.util.List<String> triples) {
+        if (triples == null || triples.isEmpty()) return "unknown=none";
+        final StringBuilder sb = new StringBuilder("unknown=");
+        int kept = 0;
+        for (final String triple : triples) {
+            if (kept >= 20) break;
+            if (triple == null) continue;
+            final String[] parts = triple.split(":");
+            if (parts.length != 3) continue;
+            try {
+                final int field = Integer.parseInt(parts[0]);
+                final int wire = Integer.parseInt(parts[1]);
+                final int length = Integer.parseInt(parts[2]);
+                if (field <= 0 || field > 10000 || wire < 0 || wire > 5
+                        || length < 0 || length > 100000) continue;
+                if (kept > 0) sb.append('/');
+                sb.append(field).append(':').append(wire).append(':').append(length);
+                kept++;
+            } catch (final NumberFormatException ignored) {
+                // Drop malformed triple; never echo raw input.
+            }
+        }
+        return kept == 0 ? "unknown=none" : sb.toString();
+    }
+
+    static String timelineEntry(final long relMs, final boolean sent,
+                                final int type, final int subtype,
+                                final int payloadLength) {
+        return "+" + relMs + "ms " + (sent ? "tx " : "rx ")
+                + type + ":" + subtype
+                + " len=" + Math.max(0, payloadLength);
+    }
+
+    static int timelineEntryCount(final String timeline) {
+        if (timeline == null || timeline.isEmpty()) {
+            return 0;
+        }
+        return timeline.split("; ").length;
+    }
+
+    /** Append one entry, keeping only the newest
+     * TIMELINE_MAX_ENTRIES; the caller counts what fell out. */
+    static String appendTimeline(final String timeline, final String entry) {
+        final List<String> entries = new ArrayList<>();
+        if (timeline != null && !timeline.isEmpty()) {
+            for (final String e : timeline.split("; ")) {
+                if (!e.isEmpty()) entries.add(e);
+            }
+        }
+        entries.add(entry);
+        final int from = Math.max(0, entries.size() - TIMELINE_MAX_ENTRIES);
+        return String.join("; ", entries.subList(from, entries.size()));
+    }
+
+    /**
+     * Merge two timelines (pre-auth absorb): src entries are
+     * rebased onto dst's start time and the merged list is
+     * ordered by relative time (stable for equal times, dst
+     * first), then bounded to the newest entries. Malformed
+     * entries keep their text and sort as time 0.
+     */
+    static String mergeTimeline(final String dst, final long dstStartMs,
+                                final String src, final long srcStartMs) {
+        final List<String> entries = new ArrayList<>();
+        if (dst != null && !dst.isEmpty()) {
+            for (final String e : dst.split("; ")) {
+                if (!e.isEmpty()) entries.add(e);
+            }
+        }
+        if (src != null && !src.isEmpty()) {
+            final long shift = srcStartMs - dstStartMs;
+            for (final String e : src.split("; ")) {
+                if (!e.isEmpty()) entries.add(rebaseTimelineEntry(e, shift));
+            }
+        }
+        entries.sort(java.util.Comparator.comparingLong(
+                XiaomiConnectionDiagnostics::timelineRelMs));
+        final int from = Math.max(0, entries.size() - TIMELINE_MAX_ENTRIES);
+        return String.join("; ", entries.subList(from, entries.size()));
+    }
+
+    private static long timelineRelMs(final String entry) {
+        final int msAt = entry.indexOf("ms ");
+        if (!entry.startsWith("+") || msAt <= 1) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(entry.substring(1, msAt));
+        } catch (final NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    private static String rebaseTimelineEntry(final String entry,
+                                              final long shiftMs) {
+        final int msAt = entry.indexOf("ms ");
+        if (shiftMs == 0 || !entry.startsWith("+") || msAt <= 1) {
+            return entry;
+        }
+        try {
+            final long rel = Long.parseLong(entry.substring(1, msAt));
+            return "+" + (rel + shiftMs) + entry.substring(msAt);
+        } catch (final NumberFormatException e) {
+            return entry;
+        }
     }
 
     /** Three-stage accounting, definitions fixed so the counts
@@ -1957,6 +2048,15 @@ public final class XiaomiConnectionDiagnostics {
         final String clean = sanitize(detail).replace(";", ",").replace("|", "/");
         target.unsent3Evidence = appendUnsent3(target.unsent3Evidence,
                 System.currentTimeMillis(), "marker " + clean);
+        // Same marker on the command timeline, so any watch-side
+        // operation (standing, workout edit, alarm edit, unsent-3)
+        // can be matched to the rx/tx numbers that follow it.
+        final int before = timelineEntryCount(target.timeline);
+        target.timeline = appendTimeline(target.timeline,
+                "+" + (System.currentTimeMillis() - target.startMs)
+                        + "ms marker len=0");
+        target.timelineDropped += Math.max(0,
+                before + 1 - timelineEntryCount(target.timeline));
         event("unsent3 marker " + clean);
         persistLocked();
     }
@@ -1973,10 +2073,18 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
-    static String mergeLayoutSummary(final String existing, final String segment) {
-        if (segment == null || segment.isEmpty()) {
+    /** Hard bound for one layout-summary segment, so a watch
+     * reporting very long app codes cannot grow the persisted
+     * record without limit. */
+    public static final int LAYOUT_SEGMENT_MAX_CHARS = 2048;
+
+    static String mergeLayoutSummary(final String existing, final String rawSegment) {
+        if (rawSegment == null || rawSegment.isEmpty()) {
             return existing == null ? "" : existing;
         }
+        final String segment = rawSegment.length() <= LAYOUT_SEGMENT_MAX_CHARS
+                ? rawSegment
+                : rawSegment.substring(0, LAYOUT_SEGMENT_MAX_CHARS) + "~trunc";
         final String key = segment.split(" ", 2)[0];
         final StringBuilder sb = new StringBuilder();
         boolean replaced = false;
@@ -2024,11 +2132,20 @@ public final class XiaomiConnectionDiagnostics {
         return sb.toString();
     }
 
+    /**
+     * Merge two evidence lists (pre-auth absorb). Both sides
+     * number their entries from 1, so the src entries are
+     * renumbered to continue after dst's last sequence number:
+     * sequence numbers stay unique and increasing across the
+     * merged list, and the next append continues from there.
+     * Order and timestamps are unchanged.
+     */
     static String mergeUnsent3(final String dst, final String src) {
         final String[] a = dst == null || dst.isEmpty()
                 ? new String[0] : dst.split(";");
         final String[] b = src == null || src.isEmpty()
                 ? new String[0] : src.split(";");
+        final int offset = a.length == 0 ? 0 : unsent3Seq(a[a.length - 1]);
         final StringBuilder sb = new StringBuilder();
         int skip = Math.max(0, a.length + b.length - UNSENT3_MAX_ENTRIES);
         for (final String e : a) {
@@ -2039,9 +2156,27 @@ public final class XiaomiConnectionDiagnostics {
         for (final String e : b) {
             if (skip > 0) { skip--; continue; }
             if (sb.length() > 0) sb.append(';');
-            sb.append(e);
+            sb.append(offset == 0 ? e : renumberUnsent3(e, offset));
         }
         return sb.toString();
+    }
+
+    /** Sequence number of one evidence entry, 0 when unparsable. */
+    private static int unsent3Seq(final String entry) {
+        final int at = entry.indexOf('+');
+        if (at <= 0) return 0;
+        try {
+            return Integer.parseInt(entry.substring(0, at));
+        } catch (final NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String renumberUnsent3(final String entry, final int offset) {
+        final int at = entry.indexOf('+');
+        final int seq = unsent3Seq(entry);
+        if (at <= 0 || seq <= 0) return entry;
+        return (seq + offset) + entry.substring(at);
     }
 
     public static synchronized void onParseFailure() {
@@ -2143,36 +2278,10 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
-    // Remaining-evidence counters (counts only). Each also
+    // Blood-pressure sample counter (count only). It also
     // leaves its event, so the events line keeps the timing;
     // the report judges presence from the counter, not from
     // searching the bounded event list.
-    public static synchronized void onIsCallTestSent() {
-        targetLocked().isCallTestSent++;
-        event("isCall replies test notification sent");
-    }
-
-    public static synchronized void onIsCallTestReplyReturned(
-            final int messageLength) {
-        targetLocked().isCallTestReplyReturned++;
-        event("notification reply received messageLength=" + messageLength
-                + " isCallTestOutstanding not sent");
-    }
-
-    public static synchronized void onIsCallTestRejectOrIgnore(
-            final boolean reject) {
-        targetLocked().isCallTestRejectOrIgnore++;
-        event(reject ? "isCall replies test reject received, not acted on"
-                : "isCall replies test ignore received, not acted on");
-    }
-
-    public static synchronized void onIsCallTestDismissedOrDeleted(
-            final boolean dismissedOnWatch) {
-        targetLocked().isCallTestDismissedOrDeleted++;
-        event(dismissedOnWatch ? "isCall replies test dismissed on watch"
-                : "isCall replies test deleted on phone");
-    }
-
     /** Blood-pressure sample presence and length only, never
      * the value (layout not evidenced). */
     public static synchronized void onBloodPressureSampleReceived(
@@ -2207,7 +2316,7 @@ public final class XiaomiConnectionDiagnostics {
 
     /** First-burst timing for capability responses, relative to
      * authentication success. Whether a response is first-burst is
-     * decided by the caller with the condition-aware window. */
+     * decided by the caller with the 2 s window. */
     public static synchronized void onCapabilityTiming(final int type, final int subtype,
                                                        final boolean firstBurst) {
         final Session current = targetLocked();
@@ -2223,32 +2332,25 @@ public final class XiaomiConnectionDiagnostics {
         persistLocked();
     }
 
-    /** Probe answer elapsed time, measured from probe send. */
-    public static synchronized void onSingleProbeResponse(final long elapsedMs) {
-        final Session current = targetLocked();
-        if (current.singleProbeResponseMs < 0) {
-            current.singleProbeResponseMs = elapsedMs;
-            persistLocked();
-        }
-    }
-
     /**
      * Deletes stored records only. A connection in progress keeps recording
      * as the sole remaining session, so clearing during a connection does
      * not stop recording or make answered capabilities look unanswered.
      */
     public static synchronized void clear() {
-        // Clearing also turns the repliesAllowed experiment off,
-        // including the service-side outstanding guard.
-        activeRepliesTest = null;
-        repliesTestStopGeneration++;
-        prefs().edit().putBoolean(PREF_REPLIES_TEST, false).apply();
         standingObservationForMs = Long.MIN_VALUE;
         clearRealtimeObservation();
         worldClockCodesObservation = "";
         standingObservation = "";
+        // Keys written by diagnostics that no longer exist are
+        // removed here too, so clearing the records also deletes
+        // values entered on the old debug screen instead of
+        // leaving them stored with no way to see or delete them.
         final SharedPreferences.Editor editor = prefs().edit();
         for (final String key : MANUAL_KEYS) {
+            editor.remove(key);
+        }
+        for (final String key : LEGACY_KEYS) {
             editor.remove(key);
         }
         editor.apply();
@@ -2289,6 +2391,25 @@ public final class XiaomiConnectionDiagnostics {
                 && next.startMs - s.startMs <= SUPERSEDED_WINDOW_MS;
     }
 
+    static boolean isLegacyNonBaseline(final Session s) {
+        return s.legacyCondition != null && !s.legacyCondition.isEmpty()
+                && !"BASELINE".equals(s.legacyCondition);
+    }
+
+    /** Report line naming a legacy A/B condition, or "" for a
+     * current record. */
+    static String legacyConditionLine(final Session s) {
+        if (s.legacyCondition == null || s.legacyCondition.isEmpty()) {
+            return "";
+        }
+        return "  legacy A/B condition=" + s.legacyCondition
+                + " (recorded under the removed A/B experiment;"
+                + " read-only"
+                + (isLegacyNonBaseline(s)
+                        ? ", excluded from the battery verdict" : "")
+                + ")\n";
+    }
+
     /** Sessions that count toward the battery verdict: superseded
      * incomplete records are excluded, and when the latest record has a
      * device tag only that device's records count. */
@@ -2299,6 +2420,13 @@ public final class XiaomiConnectionDiagnostics {
             // chance to answer the battery request; it is shown in
             // the report but excluded from the battery verdict.
             if (all.get(i).authCompleted == 0) {
+                continue;
+            }
+            // A legacy record taken under a non-BASELINE A/B
+            // condition ran with altered pacing/retry behaviour;
+            // it is shown in the report but excluded from the
+            // battery verdict.
+            if (isLegacyNonBaseline(all.get(i))) {
                 continue;
             }
             if (!isSuperseded(all, i)) {
@@ -2362,6 +2490,7 @@ public final class XiaomiConnectionDiagnostics {
             sb.append("  txWin=").append(s.txWin < 0 ? "unknown" : s.txWin)
                     .append(", tx window warnings=").append(s.txWindowWarnings)
                     .append(", staggered re-requests=").append(s.rerequests).append('\n');
+            sb.append(legacyConditionLine(s));
             if (!s.auth.isEmpty()) sb.append("  auth: ").append(s.auth).append('\n');
             if (!s.firmware.isEmpty() || !s.model.isEmpty()) {
                 sb.append("  firmware=").append(s.firmware.isEmpty() ? "unknown" : s.firmware)
@@ -2370,15 +2499,11 @@ public final class XiaomiConnectionDiagnostics {
             if (!s.notes.isEmpty()) sb.append("  notes: ").append(s.notes).append('\n');
         }
         final Session latest = all.get(all.size() - 1);
-        if (!latest.workoutTypes.isEmpty()) {
-            sb.append("\nWorkout types reported by the watch (codes, read-only; ")
-                    .append(XiaomiRobustnessPolicy.workoutTypesSummary(latest.workoutTypes))
-                    .append(")\n  ")
-                    .append(latest.workoutTypes).append('\n');
-        }
+        // Workout type codes are no longer enumerated here; the
+        // count summary in Remaining evidence and the
+        // workoutTypes count note are the kept record.
         sb.append("\nCounters (latest connection)\n");
-        sb.append("  condition=").append(latest.condition)
-                .append(", received=").append(latest.received)
+        sb.append("  received=").append(latest.received)
                 .append(", valid=").append(latest.valid)
                 .append(", processed=").append(latest.processed)
                 .append(", unknown=").append(latest.unknown)
@@ -2430,14 +2555,26 @@ public final class XiaomiConnectionDiagnostics {
         if (!latest.events.isEmpty()) {
             sb.append("  events: ").append(latest.events).append('\n');
         }
+        sb.append("\nCommand timeline (latest connection, newest ")
+                .append(TIMELINE_MAX_ENTRIES)
+                .append("; rx = received incl. unknown/unhandled,")
+                .append(" tx = handed to transport; type:subtype and")
+                .append(" payload length only)\n");
+        if (latest.timelineDropped > 0) {
+            sb.append("  (").append(latest.timelineDropped)
+                    .append(" older entries omitted)\n");
+        }
+        if (latest.timeline.isEmpty()) {
+            sb.append("  none recorded\n");
+        } else {
+            for (final String entry : latest.timeline.split("; ")) {
+                sb.append("  ").append(entry).append('\n');
+            }
+        }
         sb.append("\nFindings (latest connection)\n");
         final XiaomiRobustnessPolicy.Evidence evidence = new XiaomiRobustnessPolicy.Evidence();
         evidence.capabilityRequests = latest.requests.size();
         evidence.capabilityResponses = latest.responses.size();
-        evidence.firstBurstResponses = latest.firstBurstResponses;
-        evidence.batteryAttempts = latest.batteryAttempts;
-        evidence.batteryMs = latest.batteryMs;
-        evidence.txWindowWarnings = latest.txWindowWarnings;
         evidence.parseFailures = latest.parseFailures;
         evidence.decryptFailures = latest.decryptFailures;
         evidence.unknownCommands = latest.unknown;
@@ -2445,13 +2582,8 @@ public final class XiaomiConnectionDiagnostics {
         evidence.duplicates = latest.duplicates;
         evidence.seqGaps = latest.seqGaps;
         evidence.preAuthDropped = latest.preAuthDropped;
-        evidence.windowDropped = latest.windowDropped;
-        evidence.capabilityRequestEvents = latest.requestEvents;
         evidence.received = latest.received;
-        evidence.processed = latest.processed;
         evidence.reauths = latest.reauths;
-        evidence.authStatusAbsent =
-                XiaomiRobustnessPolicy.authStatusAbsent(latest.auth);
         evidence.standingFilesChecked = latest.standingChecked;
         evidence.standingDataChecked = latest.standingChecked > 0
                 || latest.notes.contains("standingData");
@@ -2468,9 +2600,6 @@ public final class XiaomiConnectionDiagnostics {
                 XiaomiSystemService.COMMAND_TYPE + ":" + XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET);
         evidence.heartRateAdoptedRecorded = !realtimeObservation().isEmpty()
                 || latest.notes.contains("heartRateAdopted");
-        evidence.firstResponseMs = latest.firstResponseMs;
-        evidence.singleProbeResponseMs = latest.singleProbeResponseMs;
-        evidence.condition = latest.condition;
         evidence.rerequests = latest.rerequests;
         for (final String finding : XiaomiRobustnessPolicy.findings(evidence)) {
             sb.append("  ").append(finding).append('\n');
@@ -2479,43 +2608,18 @@ public final class XiaomiConnectionDiagnostics {
         sb.append("  feat keys appeared: ")
                 .append(latest.featKeys.isEmpty() ? "(none recorded)" : latest.featKeys)
                 .append('\n');
-        // Armed for the next connection is not ON for the
-        // latest connection; say which it is (judicial audit
-        // 2026-12-29, point 4).
-        sb.append("  reply experiment stage 2 (isCall): ")
-                .append(activeRepliesTest != null && activeRepliesTest
-                        ? "ON for this connection only"
-                                + " (first app notification without a phone"
-                                + " number in any sent field, sent as a call,"
-                                + " never during an incoming, outgoing or"
-                                + " answered call; a returned reply is"
-                                + " recorded by length only and never sent;"
-                                + " while the test notification is still on"
-                                + " the watch no SMS is sent and a watch"
-                                + " reject/ignore is recorded only, even"
-                                + " during a real call; the guard ends when"
-                                + " it is dismissed or deleted, the"
-                                + " experiment is switched off, the records"
-                                + " are cleared, or the connection ends)"
-                        : storedRepliesTest()
-                                ? "armed for the next connection only"
-                                        + " (not active in the latest"
-                                        + " connection)"
-                                : "OFF")
-                .append('\n');
         // One-share summary of the remaining evidence items, so a
         // single diagnostic share settles what can be settled.
         // Counts, presence and event names only: no notification
-        // text, numbers, health values or manual-record values.
+        // text, numbers or health values.
         sb.append("\nRemaining evidence (latest connection)\n");
-        sb.append("  attribution: condition=").append(latest.condition)
-                .append(", ").append(batterySummary(latest))
+        sb.append("  burst: ").append(batterySummary(latest))
                 .append(", firstBurstResponses=").append(latest.firstBurstResponses)
                 .append(", capabilityResponses=").append(latest.responses.size())
                 .append(", emptyResponse=").append(latest.emptyResponseDropped)
                 .append(", reauths=").append(latest.reauths)
                 .append(latest.reauths > 0
-                        ? " (re-authenticated: exclude from burst attribution)" : "")
+                        ? " (re-authenticated)" : "")
                 .append('\n');
         // Keys come from the service constants, never literals,
         // and presence is judged from dedicated counters, not
@@ -2546,7 +2650,7 @@ public final class XiaomiConnectionDiagnostics {
                 + ":" + XiaomiSystemService.CMD_RAISE_TO_WAKE_GET;
         final String widgetsKey = XiaomiSystemService.COMMAND_TYPE
                 + ":" + XiaomiSystemService.CMD_SIMPLE_WIDGETS_GET;
-        sb.append("  receive-only (not sent): DND sync [").append(dndKey)
+        sb.append("  probe-only (explicit tap, read-only): DND sync [").append(dndKey)
                 .append("] spontaneous=")
                 .append(hasSpontaneousRx(latest, dndKey) ? "yes" : "no")
                 .append(", raise to wake [").append(raiseKey)
@@ -2620,15 +2724,6 @@ public final class XiaomiConnectionDiagnostics {
                         XiaomiSystemService.COMMAND_TYPE + ":"
                                 + XiaomiSystemService.CMD_VIBRATION_TEST))
                 .append('\n');
-        sb.append("  isCall reply test: sent=")
-                .append(latest.isCallTestSent > 0 ? "yes" : "no")
-                .append(", replyReturned=")
-                .append(latest.isCallTestReplyReturned > 0 ? "yes" : "no")
-                .append(", rejectOrIgnore=")
-                .append(latest.isCallTestRejectOrIgnore > 0 ? "yes" : "no")
-                .append(", dismissedOrDeleted=")
-                .append(latest.isCallTestDismissedOrDeleted > 0 ? "yes" : "no")
-                .append(" (reply length is in events; text never recorded)\n");
         sb.append("  standing: summariesChecked=").append(latest.standingChecked)
                 .append(", present=").append(latest.standingSeen > 0 ? "yes" : "not yet")
                 .append(" (hours and summary date are screen-only, not shared)\n");
@@ -2640,24 +2735,13 @@ public final class XiaomiConnectionDiagnostics {
                         ? "received x" + latest.bloodPressureSampleReceived
                                 + " (length in events, value not recorded)"
                         : "not received")
-                .append("; cycle/travel/manual records: screen-only, not shared\n");
-        sb.append("\nNext checks (one watch-side operation each; nothing is sent"
-                + " for receive-only items)\n");
-        sb.append("  raise to wake / DND sync / simple widgets: change the setting"
-                + " once on the watch, then reopen this screen; a spontaneous"
-                + " command is recorded above and is the evidence needed before"
-                + " any request may be sent.\n");
-        sb.append("  world clocks: add cities on the watch (up to 20), reconnect,"
-                + " then share this report once; all codes are listed above"
-                + " (codes only) so the mapping can be evidenced in bulk."
-                + " Unmapped cities are never guessed.\n");
-        sb.append("  blood pressure / cycle / travel time / workout memo: no"
-                + " evidenced watch path yet; manual records on this screen are"
-                + " the alternative, and a blood-pressure sample from the watch"
-                + " is recorded by type and length only.\n");
-        sb.append("  phone alarm: the next phone alarm is shown on this screen"
-                + " only; watch alarms are counted above. Nothing is overwritten"
-                + " on the watch.\n");
+                .append("\n");
+        sb.append("\nNext checks (one operation each; probe items are sent"
+                + " only by the explicit probe tap)\n");
+        sb.append("  raise to wake / DND sync / app layout: tap the"
+                + " read-only probe once on this screen, wait a few seconds,"
+                + " then share this report; the response shape above is the"
+                + " evidence. No setting is changed by the probe.\n");
         sb.append("  camera shutter / call answer or end / vibration:")
                 .append(" with camera remote on, press the watch shutter")
                 .append(" once; during one real incoming call, answer or")
@@ -2665,8 +2749,6 @@ public final class XiaomiConnectionDiagnostics {
                 .append(" patterns screen once. The counts above then show")
                 .append(" what the watch sent on its own; unknown subtypes")
                 .append(" are recorded, never acted on.\n");
-        sb.append("  companion pairing: association count is shown on this screen"
-                + " only; pair from the device list if the warning is shown.\n");
         sb.append("\nCapability responses (latest connection)\n");
         sb.append("  responded = a command with that number was received; it may")
                 .append(" have been sent by the watch on its own, not only as a reply.\n");
@@ -2693,8 +2775,10 @@ public final class XiaomiConnectionDiagnostics {
                 state = "responded without required field x"
                         + countedCount(latest.missingItems, key)
                         + " (dropped; not counted as a capability answer)";
-            } else if (cap.mode == Mode.NOT_SENT) {
-                state = "not sent (no Java-side evidence to send it)";
+            } else if (cap.mode == Mode.PROBE) {
+                state = latest.requests.contains(key)
+                        ? "probe requested, no response yet"
+                        : "probe not sent (explicit tap only)";
             } else if (latest.windowDroppedItems.contains(key + "x")) {
                 // Distinguish a fail-closed window drop from a watch
                 // that did not answer, and say what re-sends it.

@@ -119,6 +119,9 @@ message RaiseToWake {
   optional uint32 mode = 1; // 0 all day 1 scheduled 2 off
   optional HourMinute start = 2;
   optional HourMinute end = 3;
+  // Independent schema (OronBox/AstroBox): 0 none, 1 standard, 2 high.
+  // Recorded on receipt; never sent until a watch response confirms it.
+  optional uint32 sensitivity = 4;
 }
 
 message SimpleWidgets {

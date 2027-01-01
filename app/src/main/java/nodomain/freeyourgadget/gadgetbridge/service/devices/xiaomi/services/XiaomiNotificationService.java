@@ -94,51 +94,12 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     private final LimitedQueue<Integer, String> mNotificationKey = new LimitedQueue<>(128);
 
     private String iconPackageName;
-    // Reply safety state: the experiment is blocked in every
-    // call phase (incoming, outgoing, answered), and a canned
-    // SMS reply may only be sent while an incoming call is
-    // ringing and the returned destination matches its number.
+    // Reply safety state: a canned SMS reply may only be sent
+    // while an incoming call is ringing and the returned
+    // destination matches its number.
     private volatile XiaomiRobustnessPolicy.CallPhase callPhase =
             XiaomiRobustnessPolicy.CallPhase.NONE;
     private volatile String incomingCallNumber;
-    // Stage 2 of the replies experiment: the one app
-    // notification sent with isCall + repliesAllowed, as a
-    // pure state machine (see
-    // XiaomiRobustnessPolicy.IsCallTestGuard for the full
-    // transition rules). Only the first eligible notification
-    // per connection is sent this way; while it is
-    // outstanding no canned SMS reply is sent and a watch
-    // reject/ignore is recorded only, in every call phase.
-    // The guard clears on watch dismiss or phone-side delete
-    // of that notification, on the experiment being switched
-    // off or the records cleared (synced below), or on
-    // disconnect; a returned reply and a reject/ignore do
-    // not clear it.
-    private final XiaomiRobustnessPolicy.IsCallTestGuard isCallTestGuard =
-            new XiaomiRobustnessPolicy.IsCallTestGuard();
-    // Last debug-screen stop generation this service has
-    // applied to the guard (see
-    // XiaomiConnectionDiagnostics.repliesTestStopGeneration).
-    private volatile int seenRepliesTestStopGeneration =
-            XiaomiConnectionDiagnostics.repliesTestStopGeneration();
-
-    /** Apply a debug-screen stop (switch off / records
-     * cleared) to the guard, so the user stopping the
-     * experiment also ends the SMS/reject guard. The
-     * one-per-connection sent mark stays. */
-    private void syncRepliesTestStop() {
-        final int generation =
-                XiaomiConnectionDiagnostics.repliesTestStopGeneration();
-        if (generation != seenRepliesTestStopGeneration) {
-            seenRepliesTestStopGeneration = generation;
-            if (isCallTestGuard.onExperimentStopped()) {
-                XiaomiConnectionDiagnostics.event(
-                        "isCall replies test guard ended by switch off"
-                                + " or records cleared");
-            }
-        }
-    }
-
     public XiaomiNotificationService(final XiaomiSupport support) {
         super(support);
     }
@@ -153,7 +114,6 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
 
     @Override
     public XiaomiRobustnessPolicy.HandleResult handleCommand(final XiaomiProto.Command cmd) {
-        syncRepliesTestStop();
         final GBDeviceEventCallControl deviceEvtCallControl = new GBDeviceEventCallControl();
         final GBDeviceEventNotificationControl deviceEvtNotificationControl = new GBDeviceEventNotificationControl();
 
@@ -161,10 +121,6 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
             case CMD_NOTIFICATION_DISMISS:
                 LOG.info("Watch dismiss {} notifications", cmd.getNotification().getNotificationDismiss().getNotificationIdCount());
                 for (final var notificationId : cmd.getNotification().getNotificationDismiss().getNotificationIdList()) {
-                    if (isCallTestGuard.onDismissed(notificationId.getId())) {
-                        XiaomiConnectionDiagnostics
-                                .onIsCallTestDismissedOrDeleted(true);
-                    }
                     LOG.debug("Watch dismiss {}", notificationId.getId());
                     deviceEvtNotificationControl.handle = notificationId.getId();
                     deviceEvtNotificationControl.event = GBDeviceEventNotificationControl.Event.DISMISS;
@@ -172,36 +128,11 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
                 }
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_REJECT:
-                if (isCallTestGuard.onRejectOrIgnore()) {
-                    // Reject while the isCall test notification
-                    // is outstanding: evidence the watch showed
-                    // call controls, nothing to act on. This
-                    // holds in every call phase, a real incoming
-                    // call included: the command carries no
-                    // notification id, so a tap on the test
-                    // notification cannot be told apart from a
-                    // tap on the real call, and passing it
-                    // through could reject a call the user
-                    // meant to keep. The guard stays up; it ends
-                    // by dismiss/delete, switch off, clear, or
-                    // disconnect (disclosed on the debug screen).
-                    XiaomiConnectionDiagnostics
-                            .onIsCallTestRejectOrIgnore(true);
-                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
-                }
                 LOG.debug("Reject call");
                 deviceEvtCallControl.event = GBDeviceEventCallControl.Event.REJECT;
                 getSupport().evaluateGBDeviceEvent(deviceEvtCallControl);
                 return XiaomiRobustnessPolicy.HandleResult.HANDLED;
             case CMD_CALL_IGNORE:
-                if (isCallTestGuard.onRejectOrIgnore()) {
-                    // As CMD_CALL_REJECT above: recorded only
-                    // while the test notification is
-                    // outstanding, in every call phase.
-                    XiaomiConnectionDiagnostics
-                            .onIsCallTestRejectOrIgnore(false);
-                    return XiaomiRobustnessPolicy.HandleResult.HANDLED;
-                }
                 LOG.debug("Ignore call");
                 deviceEvtCallControl.event = GBDeviceEventCallControl.Event.IGNORE;
                 getSupport().evaluateGBDeviceEvent(deviceEvtCallControl);
@@ -283,39 +214,6 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
         // The watch does not show a notification without a body, so title and body are always sent, empty or not
         notification3.setTitle(StringUtils.getFirstOf(notificationSpec.getSender(), notificationSpec.getTitle()));
         notification3.setBody(StringUtils.ensureNotNull(notificationSpec.getBody()));
-        // Replies experiment, stage 2 (debug screen, off by
-        // default, one connection only). Stage 1 (repliesAllowed
-        // alone on an app notification) was measured on device:
-        // no reply option appeared, consistent with the proto
-        // note that repliesAllowed is only for calls. Stage 2
-        // changes that one variable: the first eligible app
-        // notification of the connection is also sent with
-        // isCall, like a real incoming call but keeping its own
-        // package, app name, title, body, key and openOnPhone.
-        // Only app notifications without a phone number in any
-        // sent field (title, body, sender, app name, package
-        // name), never during any call (incoming, outgoing or
-        // answered), and only one per connection. While it is
-        // outstanding no canned SMS reply is sent at all and a
-        // watch reject/ignore is recorded only, in every call
-        // phase (see handleCannedSmsReply and
-        // CMD_CALL_REJECT/IGNORE), so this measures whether
-        // the watch offers and returns a canned reply without
-        // sending anything.
-        syncRepliesTestStop();
-        if (XiaomiRobustnessPolicy.repliesAllowedForAppNotification(
-                XiaomiConnectionDiagnostics.repliesAllowedTestForCurrentConnection(),
-                callPhase.blocksRepliesExperiment(),
-                notification3.getTitle(), notification3.getBody(),
-                notificationSpec.getSender(),
-                notificationSpec.getSourceName(),
-                notificationSpec.getSourceAppId())
-                && isCallTestGuard.tryMarkSent(notificationSpec.getId())) {
-            notification3.setIsCall(true);
-            notification3.setRepliesAllowed(true);
-            XiaomiConnectionDiagnostics.onIsCallTestSent();
-        }
-
         if (notificationSpec.getSourceName() != null) {
             notification3.setAppName(notificationSpec.getSourceName());
         } else {
@@ -347,10 +245,6 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     }
 
     public void onDeleteNotification(final int id) {
-        syncRepliesTestStop();
-        if (isCallTestGuard.onDeleted(id)) {
-            XiaomiConnectionDiagnostics.onIsCallTestDismissedOrDeleted(false);
-        }
         if (!getDevicePrefs().getBoolean(DeviceSettingsPreferenceConst.PREF_SEND_APP_NOTIFICATIONS, true)) {
             LOG.debug("App notifications disabled - ignoring delete");
             return;
@@ -394,16 +288,12 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     public void onDisconnect() {
         callPhase = XiaomiRobustnessPolicy.CallPhase.NONE;
         incomingCallNumber = null;
-        isCallTestGuard.onDisconnect();
-        seenRepliesTestStopGeneration =
-                XiaomiConnectionDiagnostics.repliesTestStopGeneration();
     }
 
     public void onSetCallState(final CallSpec callSpec) {
         if (callSpec.getCommand() == CallSpec.CALL_OUTGOING) {
-            // An outgoing call also blocks the repliesAllowed
-            // experiment; it is not an incoming call, so no
-            // canned SMS reply may be sent for it either.
+            // An outgoing call is not an incoming call, so no
+            // canned SMS reply may be sent for it.
             callPhase = XiaomiRobustnessPolicy.CallPhase.OUTGOING;
             incomingCallNumber = null;
             return;
@@ -411,8 +301,7 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
         if (callSpec.getCommand() == CallSpec.CALL_START
                 || callSpec.getCommand() == CallSpec.CALL_ACCEPT) {
             // Answered: no longer ringing, so a canned SMS reply
-            // must not send or reject; the experiment stays
-            // blocked while the call is in progress.
+            // must not send or reject.
             callPhase = XiaomiRobustnessPolicy.CallPhase.ANSWERED;
             incomingCallNumber = null;
         } else if (callSpec.getCommand() == CallSpec.CALL_INCOMING) {
@@ -556,11 +445,9 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
 
     public void handleCannedMessages(final ReplyMsg cannedMessages) {
         LOG.info("Got {} canned messages", cannedMessages.getReplyCount());
-        // Counts only; the message texts are not recorded. The canned
-        // replies settings screen appears only when maxReplies > 0.
-        XiaomiConnectionDiagnostics.note("cannedMessages count=" + cannedMessages.getReplyCount()
-                + " min=" + cannedMessages.getMinReplies()
-                + " max=" + cannedMessages.getMaxReplies());
+        // The canned replies settings screen appears only when
+        // maxReplies > 0. No count note: the capability response
+        // and the command timeline already record the arrival.
 
         final int minReplies = cannedMessages.getMinReplies();
         final int maxReplies = cannedMessages.getMaxReplies();
@@ -629,31 +516,17 @@ public class XiaomiNotificationService extends AbstractXiaomiService implements 
     private void handleCannedSmsReply(final NotificationReply notificationReply) {
         final String phoneNumber = notificationReply.getNumber();
         final String message = notificationReply.getMessage();
-        syncRepliesTestStop();
-        final boolean isCallTestOutstanding = isCallTestGuard.isOutstanding();
         if (!XiaomiRobustnessPolicy.canSendCannedSmsReply(
-                callPhase, phoneNumber, incomingCallNumber,
-                isCallTestOutstanding)) {
+                callPhase, phoneNumber, incomingCallNumber)) {
             // Not a canned SMS reply to the ringing incoming
-            // call: for example a reply to an app notification
-            // under the repliesAllowed experiment (whatever shape
-            // its destination has, phone-shaped included), a
-            // reply during an outgoing or answered call, or a
-            // destination that does not match the ringing call.
-            // Record that a reply came back, by length only, and
-            // never send an SMS, reject a call or act on it.
-            // The guard stays up: the test notification may
-            // still be on the watch, and a further operation
-            // on it must not reach a real call. It ends by
-            // dismiss/delete, switch off, clear, or disconnect.
-            if (isCallTestGuard.onReplyReturned()) {
-                XiaomiConnectionDiagnostics.onIsCallTestReplyReturned(
-                        message == null ? 0 : message.length());
-            } else {
-                XiaomiConnectionDiagnostics.event("notification reply received"
-                        + " messageLength=" + (message == null ? 0 : message.length())
-                        + " not sent");
-            }
+            // call: for example a reply during an outgoing or
+            // answered call, or a destination that does not
+            // match the ringing call. Record that a reply came
+            // back, by length only, and never send an SMS,
+            // reject a call or act on it.
+            XiaomiConnectionDiagnostics.event("notification reply received"
+                    + " messageLength=" + (message == null ? 0 : message.length())
+                    + " not sent");
             LOG.warn("Watch reply outside a matching incoming call; recorded, not sent");
             ackSmsReply(false);
             return;

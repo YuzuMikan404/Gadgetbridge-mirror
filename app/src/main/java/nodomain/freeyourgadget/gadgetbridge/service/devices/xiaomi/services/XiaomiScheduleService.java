@@ -1633,10 +1633,10 @@ public class XiaomiScheduleService extends AbstractXiaomiService {
 
     public void handleAlarms(final nodomain.freeyourgadget.gadgetbridge.proto.xiaomi.Alarms alarms) {
         LOG.debug("Got {} alarms from the watch", alarms.getAlarmCount());
-        // Count only: phone-alarm comparison happens on the debug
-        // screen; watch alarms are never overwritten from here.
-        XiaomiConnectionDiagnostics.note("watchAlarms count=" + alarms.getAlarmCount()
-                + " max=" + alarms.getMaxAlarms());
+        // Phone-alarm comparison happens on the debug screen;
+        // watch alarms are never overwritten from here. No count
+        // note: the capability response and the command timeline
+        // already record the arrival.
 
         final GBDeviceEventUpdatePreferences eventUpdatePreferences = new GBDeviceEventUpdatePreferences()
                 .withPreference(XiaomiPreferences.PREF_ALARM_SLOTS, alarms.getMaxAlarms());

@@ -6369,51 +6369,41 @@ The result is the average of all the measurements.</string>
     <string name="debug_xiaomi_clear_title">Clear recorded connections</string>
     <string name="debug_xiaomi_clear_summary">Deletes stored records. A connection in progress keeps recording, so its record remains.</string>
     <string name="debug_xiaomi_share_subject">Xiaomi connection diagnostics (masked)</string>
-    <string name="debug_xiaomi_condition_title">A/B experiment condition</string>
-    <string name="debug_xiaomi_condition_summary">One variable at a time; applies to the next connection only, then returns to BASELINE automatically. Recorded in the diagnostics.</string>
-    <string-array name="debug_xiaomi_condition_entries">
-        <item>BASELINE (burst, window, retries)</item>
-        <item>NO_WINDOW (window pacing off)</item>
-        <item>NO_RETRY (retries off)</item>
-        <item>BURST_DELAY_10S (init after 10 s)</item>
-        <item>PACED_250MS (init paced 250 ms)</item>
-        <item>PACED_1000MS (init paced 1000 ms)</item>
-        <item>SINGLE_1S (probe +1 s, init +10 s)</item>
-        <item>SINGLE_3S (probe +3 s, init +10 s)</item>
-        <item>SINGLE_5S (probe +5 s, init +10 s)</item>
-    </string-array>
-    <string-array name="debug_xiaomi_condition_values" translatable="false">
-        <item>BASELINE</item>
-        <item>NO_WINDOW</item>
-        <item>NO_RETRY</item>
-        <item>BURST_DELAY_10S</item>
-        <item>PACED_250MS</item>
-        <item>PACED_1000MS</item>
-        <item>SINGLE_1S</item>
-        <item>SINGLE_3S</item>
-        <item>SINGLE_5S</item>
-    </string-array>
-    <string name="debug_xiaomi_replies_test_title">repliesAllowed experiment (app notifications)</string>
-    <string name="debug_xiaomi_replies_test_summary">Off by default, one connection only: it applies to the current connection, or to the next connection if switched on while disconnected, then turns itself off. App notifications without a phone number are sent with replies allowed, never during an incoming, outgoing or answered call. A reply returned by the watch is only recorded by length; no SMS is sent and nothing is acted on, whatever shape its destination has.</string>
-    <string name="debug_xiaomi_replies_test2_title">Reply experiment, stage 2: app notification as a call</string>
-    <string name="debug_xiaomi_replies_test2_summary">Off by default, one connection only: it applies to the current connection, or to the next connection if switched on while disconnected, then turns itself off. Stage 1 (replies allowed alone) showed no reply option on the watch, so stage 2 sends only the first app notification without a phone number as if it were an incoming call, never during an incoming, outgoing or answered call. It may look like a call on the watch: check whether reply options appear, then dismiss it on the watch. A reply returned by the watch is only recorded by length; while this test notification is still on the watch no SMS is sent at all, and rejecting or ignoring it with no real call does nothing.</string>
-    <string name="debug_xiaomi_replies_test3_title">Reply experiment, stage 2: app notification as a call</string>
-    <string name="debug_xiaomi_replies_test3_summary">Off by default, one connection only: it applies to the current connection, or to the next connection if switched on while disconnected, then turns itself off. Only the first app notification with no phone number in its title, body, sender, app name or package name is sent as if it were an incoming call, never during an incoming, outgoing or answered call. It may look like a call on the watch: check whether reply options appear, then dismiss it on the watch. A reply returned by the watch is only recorded by length. While this test notification is still on the watch, no SMS is sent at all and rejecting or ignoring on the watch does nothing, even during a real call, because the two cannot be told apart; a reply, reject or ignore does not end this guard. The guard ends when the test notification is dismissed on the watch or deleted on the phone, when you switch this experiment off or clear the records, or when the connection ends. Switching it off and on again in the same connection does not send a second test notification.</string>
-    <string name="debug_xiaomi_manual_bp_title">Manual blood pressure</string>
-    <string name="debug_xiaomi_manual_bp_summary">Alternative until the watch sample layout is evidenced. Shape: 120/80. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
-    <string name="debug_xiaomi_manual_cycle_title">Manual cycle start date</string>
-    <string name="debug_xiaomi_manual_cycle_summary">Alternative until a watch path is evidenced. Shape: yyyy-MM-dd. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
-    <string name="debug_xiaomi_manual_travel_title">Manual travel time (minutes)</string>
-    <string name="debug_xiaomi_manual_travel_summary">Alternative until the activity file layout is evidenced. Whole minutes. Stored only on this phone, shown only here, never shared, deleted with the records.</string>
-    <string name="debug_xiaomi_manual_workout_title">Workout memo</string>
-    <string name="debug_xiaomi_manual_workout_summary">Watch workout types are shown read-only in the report; editing on the watch has no evidenced command yet. This memo is stored only on this phone and never shared.</string>
-    <string name="debug_xiaomi_unsent3_marker_title">Mark watch operation (DND sync / raise to wake / app layout)</string>
+    <string name="debug_xiaomi_dnd_alt_title">Do Not Disturb alternative (phone side)</string>
+    <string name="debug_xiaomi_dnd_alt_summary">Alternative for DND sync, which has no evidenced watch command yet, so nothing is sent to the watch. This is the same switch as \"Do Not Disturb\" in the notifications settings: while it is on, notifications, calls and SMS that the phone\'s Do Not Disturb suppresses are not forwarded to the watch. It does not change the watch\'s own Do Not Disturb or sleep settings; for the night, \"Sleep Mode Schedule\" in the device settings (shown there after the watch connects) is sent to the watch.</string>
+    <string name="debug_xiaomi_dnd_alt_state">  DND alternative: %1$s</string>
+    <string name="debug_xiaomi_dnd_alt_off">off (forwarding unchanged)</string>
+    <string name="debug_xiaomi_dnd_alt_armed">on, phone Do Not Disturb not active now</string>
+    <string name="debug_xiaomi_dnd_alt_active">on, phone Do Not Disturb active: suppressed notifications are held back</string>
+    <string name="debug_xiaomi_dnd_alt_unknown">on, but the phone Do Not Disturb state could not be read</string>
+    <string name="debug_xiaomi_raise_window_title">Raise to wake window (record)</string>
+    <string name="debug_xiaomi_raise_window_summary">Alternative until a watch command is evidenced: record the desired window as HH:mm-HH:mm (for example 07:00-23:00) and set the same window on the watch by hand. The window cannot be sent from here; record the desired sensitivity in the field below instead. For waking on notifications instead, \"Screen On on Notifications\" in the device settings (shown there after the watch connects) is sent to the watch. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_app_layout_title">App layout choice (record)</string>
+    <string name="debug_xiaomi_app_layout_summary">Alternative until a watch command is evidenced: record list or grid here and switch it on the watch by hand; the choice itself cannot be sent from here; record the desired SimpleWidgets on/off in the field below instead. Reordering and hiding \"Display items\" in the device settings (shown there after the watch connects) does work now and is sent to the watch. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_app_layout_list">List</string>
+    <string name="debug_xiaomi_app_layout_grid">Grid</string>
+    <string name="debug_xiaomi_raise_sensitivity_title">Raise to wake sensitivity (record)</string>
+    <string name="debug_xiaomi_raise_sensitivity_summary">Alternative until a watch command is evidenced: record the desired sensitivity here (for example the level shown on the watch, up to 32 characters) and set the same value on the watch by hand. The sensitivity cannot be sent from here, and there is no phone-side setting that changes it. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_simple_widgets_title">SimpleWidgets choice (record)</string>
+    <string name="debug_xiaomi_simple_widgets_summary">Alternative until a watch command is evidenced: record whether SimpleWidgets should be on or off here and set it on the watch by hand; the choice itself cannot be sent from here. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_simple_widgets_on">On</string>
+    <string name="debug_xiaomi_simple_widgets_off">Off</string>
+    <string name="debug_xiaomi_manual_bp_title">Blood pressure (manual record)</string>
+    <string name="debug_xiaomi_manual_bp_summary">The watch does not measure blood pressure; enter a separately measured value as 120/80. Stored only on this phone, never shared or sent, deleted with the records.</string>
+    <string name="debug_xiaomi_manual_cycle_title">Cycle start (manual record)</string>
+    <string name="debug_xiaomi_manual_cycle_summary">No evidenced watch path yet, so nothing is sent. Enter the start date as yyyy-MM-dd; only elapsed days are shown, no next date is predicted. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_manual_travel_title">Moving time (manual record)</string>
+    <string name="debug_xiaomi_manual_travel_summary">Moving-time results have no confirmed watch path yet, so nothing is sent. Enter whole minutes (0-1440). Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_line_reply_title">LINE reply template (phone side)</string>
+    <string name="debug_xiaomi_line_reply_summary">The watch showed no reply UI in normal or call-shaped tests, so no reply is sent from the watch. Use \"open on phone\" on the watch, then paste this template in LINE. Stored only on this phone, never shared, deleted with the records.</string>
+    <string name="debug_xiaomi_line_reply_copy_title">Copy LINE reply template</string>
+    <string name="debug_xiaomi_line_reply_copy_summary">Copies the template above so it can be pasted after opening LINE from the watch.</string>
+    <string name="debug_xiaomi_record_unset">Not recorded</string>
+    <string name="debug_xiaomi_unsent3_marker_title">Mark watch operation (any setting, workout or alarm edit)</string>
     <string name="debug_xiaomi_unsent3_marker_summary">Tap once just before changing one of these settings on the watch. The time is recorded in the diagnostics so what arrives afterwards can be matched to the operation. Nothing is sent to the watch.</string>
-    <string name="debug_xiaomi_condition_current">Current: %1$s</string>
-    <string name="debug_xiaomi_report_guide">How to read this (screen-only guide; the shared report below stays as it is)\n- The verdict line near the top (Last N connection(s)): in how many of the recent connections the battery level arrived within 30 seconds. If all three did, it says 3/3 PASS.\n- Lines starting with #: one record per connection. authenticated is the time until authentication completed, battery is the time until the battery level arrived.\n- notes: record notes. codes=[...] lists the world clock city codes the watch reported; share it as it is.\n- Counters: counts for the latest connection. received, processed, unknown commands, parseFailures, decryptFailures, notificationsSent.\n- Findings: verdicts about the latest connection.\n- Settings UI and notification checks: settings display and notification check results.\n- Next checks: watch-side operations to try one at a time. For world clocks, add cities on the watch (up to 20), reconnect, then share this report once.\n- Capability responses: responded, not sent, requested with no response yet, requested but dropped by the send window, or not requested in this connection.\n- Manual records and below are shown on this screen only and are not shared.</string>
-    <string name="debug_xiaomi_phone_alarm_companion_title">Phone alarm / companion (screen only)</string>
-    <string name="debug_xiaomi_next_phone_alarm">"  next phone alarm: %1$s"</string>
-    <string name="debug_xiaomi_companion_associations">"  companion associations: %1$s (pair from the device list if the warning is shown)"</string>
+    <string name="debug_xiaomi_unsent3_probe_title">Probe DND sync / raise to wake / app layout (read-only)</string>
+    <string name="debug_xiaomi_unsent3_probe_summary">Tap once while connected. Sends four read-only requests to the watch and records the response shape in the diagnostics. No setting is changed. Then wait a few seconds and share the diagnostics.</string>
+    <string name="debug_xiaomi_report_guide">How to read this (screen-only guide; the shared report below stays as it is)\n- The verdict line near the top (Last N connection(s)): in how many of the recent connections the battery level arrived within 30 seconds. If all three did, it says 3/3 PASS.\n- Lines starting with #: one record per connection. authenticated is the time until authentication completed, battery is the time until the battery level arrived. notes holds record notes; codes=[...] lists the world clock city codes the watch reported, share it as it is. A legacy A/B condition line names the condition an old record was taken under; a non-BASELINE one is excluded from the verdict.\n- Counters (latest connection): received, processed, unknown commands, parseFailures, decryptFailures, notificationsSent and the other counts for the latest connection.\n- Command timeline (latest connection): the newest commands in order, rx = received (unknown and unhandled included), tx = handed to the transport, with the time from the start of the connection and the payload length only. Older entries beyond the limit are counted as omitted.\n- Findings (latest connection): verdicts about the latest connection.\n- Settings UI and notification checks (latest connection): settings display and notification check results.\n- Remaining evidence (latest connection): one-share summary of the evidence still being gathered, such as the burst result, device state, receive-only items, layout summary, standing data, workout types and blood pressure sample presence. Counts and presence only.\n- Next checks: watch-side operations to try one at a time.\n- Capability responses (latest connection): responded, not sent, requested with no response yet, requested but dropped by the send window, or not requested in this connection.</string>
     <string name="xiaomi_world_clocks_unsupported">World clocks were not sent: some selected cities are not supported yet</string>
     <string name="xiaomi_world_clocks_too_many">World clocks were not sent: the watch holds at most 20 cities. Reconnect so the list can sync from the watch first</string>
     <string name="xiaomi_schedule_send_aborted">Change was not sent to the watch: it was changed on the watch first. The latest watch state is shown</string>

@@ -129,16 +129,18 @@ public class ManualSamplesParser extends XiaomiActivityParser {
                 case 5:
                     // Blood pressure: the value layout is not
                     // evidenced yet, so record presence and length
-                    // only (never the value) and skip the bytes.
-                    // Manual entry on the debug screen is the
-                    // alternative until a real sample evidences the
-                    // layout.
+                    // only (never the value) and skip the bytes
+                    // until a real sample evidences the layout.
                     nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
                             .XiaomiConnectionDiagnostics
                             .onBloodPressureSampleReceived(length);
                     buf.position(buf.position() + length);
                     continue;
                 default:
+                    // Evidence log: measurement number/length only.
+                    nodomain.freeyourgadget.gadgetbridge.service.devices.xiaomi
+                            .XiaomiConnectionDiagnostics.onEvidenceNumbers(
+                                    "manual-unknown", length, measurement);
                     LOG.warn("Unknown manual sample type {}, skipping {} bytes", typeAndLength, length);
                     buf.position(buf.position() + length);
                     continue;
